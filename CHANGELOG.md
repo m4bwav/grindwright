@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- `grw set ID blocked_by=...` now refuses a value that can never clear: not a list (a bare id was stored as a string), the item itself, an unknown id, or a dependency cycle. `grw doctor` lists the same problems for the whole ledger under `dependencies`. Before, `set` accepted A waits on B, B on A; both items were deferred forever and `next` said nothing was selectable (held-out 3-cycle: 3 value-3 items starved, now refused and `next` returns work). Reason: harvest gh-claude-task-master, idea from Task Master's dependency validation (eyaltoledano/claude-task-master, MIT with Commons Clause, so idea only), written fresh.
+
 ## 0.24.0 (2026-11-28)
 
 - `grw done`, `hold` and `log --shots` check the files: each shot (relative to the repo; URLs skipped) must exist and have a modification time after the item's claim (`claim` now stamps `started`). Missing or older files are refused with the list; `--allow-stale "<why>"` keeps them and records `allow_stale` on the item. Before, a typo or an old picture passed as new evidence. Reason: harvest mm-evidence-manifest-check, idea from majidmanzarpour's evidence manifest checker (threejs-game-skills, MIT), written fresh; only the existence and freshness part was taken.
