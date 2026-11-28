@@ -658,6 +658,25 @@ class Plugins(Base):
         self.assertEqual(self.grw("doctor", "--no-probe")["closed_lanes"],
                          {"script": ["everwrite or editwright"], "voices": ["voicewright"], "cut": ["cinewright or comfyui-gen"]})
 
+    def test_set_refuses_dependency_cycle_and_doctor_reports_it(self):
+        def add(title, *extra):
+            self.grw("add", title, "--lane", "code", "--source", "s", "--value", "3", *extra)
+            return self.grw("list")["items"][-1]["id"]
+        a = add("a")
+        b = add("b", "--blocked-by", a)
+        out = self.grw("set", a, "blocked_by=" + json.dumps([b]), expect=2)
+        self.assertIn("dependency cycle", " ".join(out["refused"]))
+        self.assertIn("not a list", " ".join(self.grw("set", a, "blocked_by=" + b, expect=2)["refused"]))
+        self.assertIn("by itself", " ".join(self.grw("set", a, "blocked_by=" + json.dumps([a]), expect=2)["refused"]))
+        self.assertEqual(self.grw("doctor", "--no-probe")["dependencies"], [])
+        c = add("c", "--blocked-by", b)
+        self.assertTrue(grw.dependency_problems([{"id": "x", "state": "ready", "blocked_by": ["z"]},
+                                                 {"id": "y", "state": "ready", "blocked_by": ["x"]},
+                                                 {"id": "z", "state": "ready", "blocked_by": ["y"]}])[0].startswith("dependency cycle"))
+        self.assertEqual(grw.dependency_problems([{"id": "x", "state": "done", "blocked_by": ["y"]},
+                                                  {"id": "y", "state": "ready", "blocked_by": ["x"]}]), [])
+        self.assertTrue(c)
+
     def test_blocked_by_unknown_id_is_refused(self):
         self.assertIn("no such item", " ".join(self.grw("add", "x", "--lane", "code", "--source", "s", "--value", "2", "--blocked-by", "milestone1", expect=2)["refused"]))
 

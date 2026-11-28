@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# harvestwright: gh-claude-task-master https://github.com/eyaltoledano/claude-task-master tier - 2026-11-28 (dependency_problems: idea only, written fresh)
 """grindwright: the work ledger and selector for grinding on an indie game or a long creative project (film, video, story).
 
 State lives in one folder (default ai-docs/grind in the current directory, or --state):
@@ -827,6 +828,51 @@ def cmd_add(store, args):
     return answer
 
 
+def dependency_problems(items):
+    """blocked_by that can never clear: not a list, an unknown id, the item itself, or a cycle.
+
+    A cycle leaves every item in it deferred forever while `next` says nothing is selectable.
+    Idea from Task Master's dependency validation (eyaltoledano/claude-task-master), written fresh."""
+    ids = {i["id"] for i in items}
+    graph, out = {}, []
+    for item in items:
+        deps = item.get("blocked_by", [])
+        if not isinstance(deps, list):
+            out.append(f"{item['id']} blocked_by is {type(deps).__name__}, not a list of ids")
+            continue
+        for b in deps:
+            if b == item["id"]:
+                out.append(f"{item['id']} is blocked by itself")
+            elif b not in ids:
+                out.append(f"{item['id']} is blocked by unknown item {b}")
+        if item["state"] not in ("done", "dropped"):
+            graph[item["id"]] = [b for b in deps if b in ids and b != item["id"]]
+    state, seen_cycles = {}, set()
+    for start in sorted(graph):
+        if state.get(start):
+            continue
+        stack, path = [(start, iter(graph[start]))], [start]
+        state[start] = 1
+        while stack:
+            node, children = stack[-1]
+            nxt = next(children, None)
+            if nxt is None:
+                state[node] = 2
+                stack.pop()
+                path.pop()
+            elif nxt in graph and state.get(nxt) == 1:
+                loop = path[path.index(nxt):]
+                key = frozenset(loop)
+                if key not in seen_cycles:
+                    seen_cycles.add(key)
+                    out.append("dependency cycle: " + " -> ".join(loop + [nxt]) + " (none of these can ever be selected)")
+            elif nxt in graph and not state.get(nxt):
+                state[nxt] = 1
+                stack.append((nxt, iter(graph[nxt])))
+                path.append(nxt)
+    return out
+
+
 def cmd_set(store, args):
     items = store.items()
     item = find_item(items, args.id)
@@ -838,6 +884,10 @@ def cmd_set(store, args):
             item[key] = json.loads(raw)
         except ValueError:
             item[key] = raw
+    if any(pair.partition("=")[0] == "blocked_by" for pair in args.field):
+        problems = [p for p in dependency_problems(items) if item["id"] in p]
+        if problems:
+            raise Refused(problems)
     touch(item)
     store.save_items(items)
     return {"id": item["id"]}
@@ -1610,7 +1660,7 @@ def cmd_doctor(store, args):
                "ludowright", "marketwright", "comfyui-gen", "unity-agent", "roblox-agent", "tokenwright", "everlast", "evergreen"]
     return {"plugins": {p: bool(find_skill(p)) for p in plugins}, "ask_py": find_ask(profile), "hosts": report,
             "closed_lanes": closed, "open_lanes": sorted(set(profile.get("lanes", {})) - set(closed)),
-            "conflicts": profile_conflicts(profile),
+            "conflicts": profile_conflicts(profile), "dependencies": dependency_problems(store.items()),
             "repo_found": project_repo(store, profile.get("repo", ".")).exists()}
 
 
