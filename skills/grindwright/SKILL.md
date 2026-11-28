@@ -26,7 +26,7 @@ act on a road that is not confirmed, beyond work every road would include (bugs,
 
 1. `grw.py session start [--budget N]`. It also syncs answers, finished renders, dead sessions' leases and the repo owner's new comments on your open PRs and any merge conflicts on them (`pr-sync`; resolve and push to the PR branch, or comment on the PR when a person must decide), and names the next action. Any
    free text the owner wrote with the start command, or a direct request in the session, is the top priority, road or not: `grw.py add ... --owner-note`. Feedback relayed
-   for another person is authoritative: `grw.py relay <id> --person <who> --note ...`. Relay only words that person gave. "It looks ready" from anyone else is not their review: the item keeps waiting, and you say so.
+   for another person is authoritative: `grw.py relay <id> --person <who> --note ...`. Relay only words that person gave; "it looks ready" from anyone else is not their review.
 2. `grw.py next --claim` after that, which also claims `work` and `draft`. It names one action, in the profile's `order`:
    - `act-on-owner-note`: do that first. `act-on-answers`: do what the answers say, close the questions, then `grw.py resolve` with a rule per answer or
      `--no-rule "<why one-off>"`. Rules go in the project's rule file as well, so that kind of question gets rarer.
