@@ -21,6 +21,12 @@
       "kind": "reddit",
       "sub": "ClaudeGameDev",
       "keep": "solo-dev agent pipelines for games (unattended runs, lanes, budgets, review loops); drop showcases and how-do-I-start questions"
+    },
+    {
+      "kind": "reddit",
+      "sub": "TopologyAI",
+      "weight": "low",
+      "keep": "long agent-built game projects with a breakdown or project files (agent counts, token budgets, review loops); drop showcases without a method"
     }
   ]
 }
