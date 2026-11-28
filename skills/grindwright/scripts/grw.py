@@ -35,7 +35,7 @@ import grw_status
 import grw_product
 from grw_work import Refused
 
-VERSION = "0.23.3"
+VERSION = "0.24.0"
 FORMAT = 1
 STATES = ("ready", "running", "waiting-on-human", "waiting-on-machine", "done", "dropped")
 COST_UNITS = {"S": 1, "M": 3, "L": 8}
@@ -1042,6 +1042,7 @@ def cmd_claim(store, args):
     remote = grw_remote_claim(store, item, items, args)
     item["state"] = "running"
     item["session"] = store.sid
+    item["started"] = stamp()
     item.pop("paused_by", None)
     item.pop("handling", None)
     if getattr(args, "area", None):
@@ -1437,11 +1438,33 @@ def visible(profile, item):
     return bool(lane["visible"]) if "visible" in lane else lane.get("kind") in VISIBLE_KINDS
 
 
+def check_shots(store, item, files, allow):
+    """Shots must be real evidence: each file exists and was written after the item started.
+    Idea from majidmanzarpour's evidence manifest checker (threejs-game-skills, MIT), written fresh."""
+    started = item.get("started")
+    since = parse_time(started) if started else None
+    missing, stale = [], []
+    for name in files:
+        if "://" in name:
+            continue
+        path = Path(name) if Path(name).is_absolute() else store.repo_path() / name
+        if not path.is_file():
+            missing.append(name)
+        elif since and dt.datetime.fromtimestamp(path.stat().st_mtime) < since:
+            stale.append(name)
+    if (missing or stale) and not allow:
+        lines = [f"shot missing: {n}" for n in missing] + [f"shot older than the item's start ({started}): {n}" for n in stale]
+        raise Refused(lines + ['capture fresh shots, or pass --allow-stale "<why>" to keep these'])
+    if missing or stale:
+        item["allow_stale"] = {"why": allow, "files": missing + stale}
+
+
 def shots(store, item, args):
     """A visible change goes to its reviewer with pictures: --shots files, or --no-shots and why there are none."""
     files = [f for group in (getattr(args, "shots", None) or []) for f in group.split(",") if f.strip()]
     reason = getattr(args, "no_shots", None)
     if files:
+        check_shots(store, item, [f.strip() for f in files], getattr(args, "allow_stale", None))
         item["shots"] = sorted(set(item.get("shots", [])) | {f.strip() for f in files})
     if reason:
         item["no_shots"] = reason
@@ -1512,7 +1535,8 @@ def cmd_log(store, args):
         shots(store, {"lane": args.lane}, args)  # refuse before adding, so a refused log leaves no stray item
     added = cmd_add(store, argparse.Namespace(**fields))
     return cmd_done(store, argparse.Namespace(id=added["id"], evidence=args.evidence, oracle=args.oracle, provenance=args.provenance,
-                                              shots=args.shots, no_shots=args.no_shots))
+                                              shots=args.shots, no_shots=args.no_shots,
+                                              allow_stale=args.allow_stale))
 
 
 def cmd_reject(store, args):
@@ -2175,6 +2199,7 @@ def build_parser():
     p.add_argument("--provenance", help="tool, model, seed or source of a generated asset")
     p.add_argument("--shots", action="append", help="screenshots of a visible change, comma-separated or repeated (repo-relative paths or URLs)")
     p.add_argument("--no-shots", help="why a visible change has no screenshot")
+    p.add_argument("--allow-stale", help="keep shots that are missing or older than the item's start, and say why")
 
     p = add("hold", cmd_hold, "a draft is made but the person's review queue is full")
     p.add_argument("id")
@@ -2183,6 +2208,7 @@ def build_parser():
     p.add_argument("--provenance")
     p.add_argument("--shots", action="append", help="screenshots of a visible change, comma-separated or repeated (repo-relative paths or URLs)")
     p.add_argument("--no-shots", help="why a visible change has no screenshot")
+    p.add_argument("--allow-stale", help="keep shots that are missing or older than the item's start, and say why")
 
     p = add("log", cmd_log, "record finished work in one call")
     p.add_argument("title")
@@ -2195,6 +2221,7 @@ def build_parser():
     p.add_argument("--provenance")
     p.add_argument("--shots", action="append", help="screenshots of a visible change, comma-separated or repeated")
     p.add_argument("--no-shots", help="why a visible change has no screenshot")
+    p.add_argument("--allow-stale", help="keep shots that are missing or older than the item's start, and say why")
 
     p = add("reject", cmd_reject, "a finding was looked at and is not worth an item")
     p.add_argument("finding")

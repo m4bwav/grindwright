@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.24.0 (2026-11-28)
+
+- `grw done`, `hold` and `log --shots` check the files: each shot (relative to the repo; URLs skipped) must exist and have a modification time after the item's claim (`claim` now stamps `started`). Missing or older files are refused with the list; `--allow-stale "<why>"` keeps them and records `allow_stale` on the item. Before, a typo or an old picture passed as new evidence. Reason: harvest mm-evidence-manifest-check, idea from majidmanzarpour's evidence manifest checker (threejs-game-skills, MIT), written fresh; only the existence and freshness part was taken.
+
 ## 0.23.3 (2026-11-28)
 
 - `grind_loop.py --finish-at F` (0 < F < 1): once F of `--max-sessions` or `--max-hours` is spent, the rest of the run is `--no-new-work` and only finishes what owners raised; the result names the switch pass (`finish_from`). Reason: harvest, a long agent-built game run whose meter switched to wrap-up at 95%.

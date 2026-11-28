@@ -48,6 +48,12 @@ class Base(unittest.TestCase):
         text = out.getvalue()
         return json.loads(text) if text.lstrip().startswith("{") else text
 
+    def shot(self, *names):
+        for name in names:
+            path = Path(self.dir.name) / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(b"png")
+
     def add(self, title, value=3, human=0, lane="code", *more):
         return self.grw("add", title, "--lane", lane, "--source", "test", "--value", str(value), "--human-min", str(human), *more)["id"]
 
@@ -123,6 +129,7 @@ class Selector(Base):
         self.grw("log", "rubble strips", "--lane", "art", "--source", "t", "--evidence", "e", "--oracle", "snapshot",
                  "--provenance", "procedural", expect=2)
         self.assertEqual(len(self.grw("list")), before)
+        self.shot("out/strip.gif")
         made = self.grw("log", "rubble strips", "--lane", "art", "--source", "t", "--evidence", "e", "--oracle", "snapshot",
                         "--provenance", "procedural", "--shots", "out/strip.gif")
         self.assertEqual(made["state"], "done")
@@ -537,16 +544,41 @@ class Proof(Base):
     def test_asset_needs_provenance(self):
         item = self.add("card", 3, 0, "art")
         self.grw("done", item, "--evidence", "wired", "--oracle", "human", expect=2)
+        self.shot("pr-media/card.png")
         self.grw("done", item, "--evidence", "wired", "--oracle", "human", "--provenance", "Klein, seed 22", "--shots", "pr-media/card.png")
 
     def test_visible_change_needs_shots(self):
         art = self.add("card", 3, 0, "art")
         self.grw("done", art, "--evidence", "wired", "--oracle", "human", "--provenance", "p", expect=2)
+        self.shot("a.png", "b.png", "c.gif")
         got = self.grw("done", art, "--evidence", "wired", "--oracle", "human", "--provenance", "p", "--shots", "a.png,b.png", "--shots", "c.gif")
         self.assertEqual(got["state"], "done")
         events = [json.loads(x) for x in (self.state / "events.jsonl").read_text(encoding="utf-8").splitlines() if x.strip()]
         shown = [e for e in events if e["type"] == "done"][-1]
         self.assertEqual(shown["shots"], ["a.png", "b.png", "c.gif"])
+
+    def test_shots_must_exist_and_be_newer_than_the_claim(self):
+        art = self.add("card", 3, 0, "art")
+        os.environ["GRINDWRIGHT_NOW"] = "2099-01-01T00:00:00"
+        self.grw("claim", art)
+        done = ("done", art, "--evidence", "e", "--oracle", "human", "--provenance", "p")
+        got = self.grw(*done, "--shots", "nope.png", expect=2)
+        self.assertIn("shot missing: nope.png", json.dumps(got))
+        self.shot("old.png")
+        got = self.grw(*done, "--shots", "old.png", expect=2)
+        self.assertIn("older than the item's start", json.dumps(got))
+        self.grw(*done, "--shots", "old.png", "--allow-stale", "same frame, no visual change since")
+        item = [i for i in self.grw("list")["items"] if i["id"] == art][0]
+        self.assertEqual(item["allow_stale"], {"why": "same frame, no visual change since", "files": ["old.png"]})
+        os.environ["GRINDWRIGHT_NOW"] = "2026-11-03T12:00:00"
+
+    def test_fresh_shot_passes_and_urls_are_not_checked(self):
+        art = self.add("card", 3, 0, "art")
+        self.grw("claim", art)
+        self.shot("new.png")
+        got = self.grw("hold", art, "--person", "alex", "--evidence", "e", "--provenance", "p",
+                       "--shots", "new.png,https://example.com/x.gif")
+        self.assertEqual(got["state"], "drafted")
 
     def test_no_shots_needs_a_reason_and_code_needs_none(self):
         art = self.add("card", 3, 0, "art")
