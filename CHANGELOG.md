@@ -2,9 +2,14 @@
 
 ## Unreleased
 
+## 0.23.3 (2026-11-28)
+
+- `grind_loop.py --finish-at F` (0 < F < 1): once F of `--max-sessions` or `--max-hours` is spent, the rest of the run is `--no-new-work` and only finishes what owners raised; the result names the switch pass (`finish_from`). Reason: harvest, a long agent-built game run whose meter switched to wrap-up at 95%.
+
 ## 0.23.2 (2026-11-28)
 
 - Optional `meter` profile setting: a shell command that prints the token meter's reading. When set, every line grw.py writes to events.jsonl carries it as `mark` (read once per command run), so each milestone and decision shows how far into the spend it happened. Off by default. Reason: harvest, a long game-dev run log stamped with the meter reading.
+
 
 ## 0.23.1 (2026-11-28)
 
