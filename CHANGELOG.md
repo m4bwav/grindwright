@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.23.1 (2026-11-28)
+
+- New `scripts/grind_decisions.py`: append-only decision log (`decisions.jsonl`, ids D001...) that keeps the owner's sentence word for word; `build` writes DECISIONS.md newest first, `check` exits 1 on a hand edit or a stale file. Before, `--owner-note` stored only a boolean and the owner's words were lost. Reason: harvest, owner-verbatim decision log.
+
 ## 0.23.0 (2026-11-28)
 
 - loop.md batch cycle: one-line naming rule for preview sheets put to the owner (number, subject, reading order, the agent's first choice, score against earlier picks). Reason: harvest preview-sheets-to-owner 2026-11-28 (a shipped previews folder read as file names only, with the developer's permission); the sheets already exist, only the naming convention was missing.
