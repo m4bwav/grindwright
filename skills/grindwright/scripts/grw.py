@@ -145,10 +145,27 @@ class Store:
     def events(self):
         return read_jsonl(self.events_path)
 
+    def token_mark(self):
+        """The token meter's reading, read once per run from the profile's "meter" command (prints a number)."""
+        if not hasattr(self, "_mark"):
+            self._mark = None
+            cmd = read_json(self.profile_path, {}).get("meter")
+            if cmd:
+                try:
+                    out = subprocess.run(cmd, shell=True, capture_output=True, text=True, timeout=10).stdout
+                    found = re.search(r"\d[\d,_]*", out or "")
+                    self._mark = int(re.sub(r"[,_]", "", found.group())) if found else None
+                except (OSError, subprocess.SubprocessError, ValueError):
+                    self._mark = None
+        return self._mark
+
     def event(self, kind, **fields):
         row = {"ts": stamp(), "type": kind}
         if self.sid != SOLO:
             row["session"] = self.sid
+        mark = self.token_mark()
+        if mark is not None:
+            row["mark"] = mark
         row.update(fields)
         with open(self.events_path, "a", encoding="utf-8", newline="\n") as handle:
             handle.write(json.dumps(row, ensure_ascii=False, sort_keys=True) + "\n")
