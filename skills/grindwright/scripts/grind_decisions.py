@@ -69,7 +69,8 @@ def add(state, changed, words=None, when=None):
 def build(state):
     log, md = paths(state)
     md.parent.mkdir(parents=True, exist_ok=True)
-    md.write_text(render(rows(log), digest_of(log)), encoding="utf-8", newline="\n")
+    with md.open("w", encoding="utf-8", newline="\n") as f:
+        f.write(render(rows(log), digest_of(log)))
     return str(md)
 
 
