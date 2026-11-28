@@ -14,8 +14,13 @@ grw.py --state <folder> new-work off [--why "catching up on reviews"]   # stored
 grw.py --state <folder> new-work on
 grw.py --state <folder> new-work show       # mode, owner-driven items, held items
 grind_loop.py <prompt> ... --no-new-work    # this run only; mode.json is untouched
+grind_loop.py <prompt> ... --finish-at 0.8  # spend marker: new work turns off once 80% of --max-sessions or --max-hours is spent
 grind_crew.py <crew.json> --no-new-work     # every member of this run; or "no_new_work": true in the crew file or one project
 ```
+
+`--finish-at` splits one run into two phases: explore and add work until the marker, then only finish what owners
+raised, so the end of the budget goes to closing pull requests instead of opening new ones. The result names the
+pass it switched at (`finish_from`) and the log says so; mode.json is untouched.
 
 `GRINDWRIGHT_NO_NEW_WORK=1` in the environment does the same for one process; the driver and crew set it for their
 sessions and checks.
