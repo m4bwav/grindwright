@@ -64,6 +64,20 @@ class Base(unittest.TestCase):
         return str(folder)
 
 
+class TokenMark(Base):
+    def events(self):
+        return [json.loads(x) for x in (self.state / "events.jsonl").read_text(encoding="utf-8").splitlines() if x]
+
+    def test_events_carry_meter_reading(self):
+        self.profile({"meter": f'"{sys.executable}" -c "print(\'meter: 1,234,567 tokens\')"'})
+        self.add("Fix the jump")
+        self.assertEqual(self.events()[-1]["mark"], 1234567)
+
+    def test_no_meter_no_mark(self):
+        self.add("Fix the jump")
+        self.assertNotIn("mark", self.events()[-1])
+
+
 class Selector(Base):
     def test_priority_tier_outranks_value_and_untagged_is_normal(self):
         big = self.add("normal but valuable", 5, 0, "code")

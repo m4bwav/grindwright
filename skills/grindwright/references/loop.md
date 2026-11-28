@@ -36,6 +36,7 @@ path, a balance fault. 2: edge polish, cleanup that lowers risk. 1: nice to have
 Generate a batch, make a contact sheet, form real guesses by looking at it, ask, sync answers, wire, verify, PR, merge,
 next batch. While a batch waits, do another lane. Batch size follows the person's minimum in the profile. Answers to
 a question kind recurring three times should be a rule, so stop asking it.
+Name every preview sheet put to the owner so it reads alone: a running number, the subject, the reading order ("before, A, B, C", "old left, new right"), the agent's own first choice, and a score against earlier picks when they serve as the yardstick; the owner can then answer by letter.
 
 Pictures in a pull request or issue on a private repository: link them as `https://github.com/OWNER/REPO/blob/BRANCH/PATH?raw=true`. A `raw.githubusercontent.com` link to a private repository shows the reviewer a 404.
 
