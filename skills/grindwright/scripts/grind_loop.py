@@ -67,6 +67,14 @@ def run_env(args):
     return env
 
 
+def finishing(args, sessions, seconds):
+    """--finish-at F: once F of --max-sessions or of --max-hours is spent, the run stops exploring and only finishes."""
+    share = getattr(args, "finish_at", None)
+    if not share:
+        return False
+    return sessions >= share * args.max_sessions or seconds >= share * args.max_hours * 3600
+
+
 def quiet_stop(check):
     """New work is off and nothing owner-driven is left: a clean stop of its own, never drained, never no-progress."""
     return bool(check.get("may_stop") and check.get("stopped") == "no-new-work")
@@ -131,6 +139,8 @@ def run(args, sleep=time.sleep, clock=time.monotonic):
         return result
     finally:
         result["passes"] = args.passes
+        if getattr(args, "finish_from", None):
+            result["finish_from"] = args.finish_from
         if args.go:
             note(args, "stopped: " + json.dumps({k: v for k, v in result.items() if k != "passes"}, ensure_ascii=False))
             if not getattr(args, "no_report", False):
@@ -168,9 +178,14 @@ def drive(args, sleep, clock):
     if not args.go:
         return {"ok": True, "dry_run": True, "would_run": command + [prompt], "max_sessions": args.max_sessions,
                 "max_hours": args.max_hours, "no_new_work": bool(getattr(args, "no_new_work", False)), "now": verdict(args.state, args.session_id, env)}
-    deadline = clock() + args.max_hours * 3600
+    began_run = clock()
+    deadline = began_run + args.max_hours * 3600
     sessions, idle, waits, missing = 0, 0, 0, 0
     while True:
+        if finishing(args, sessions, clock() - began_run) and env.get(MODE_ENV) != "1":
+            env[MODE_ENV] = "1"  # the spend marker: from here this run only finishes what owners raised
+            args.finish_from = sessions + 1
+            note(args, f"finish phase from pass {sessions + 1}: {args.finish_at:.0%} of the budget spent; new work is off for this run")
         check = verdict(args.state, args.session_id, env)
         if quiet_stop(check):
             return {"ok": True, "stopped": "no-new-work", "why": check.get("why"), "waiting_on": check.get("waiting_on", []), "sessions": sessions}
@@ -237,6 +252,8 @@ def main(argv=None):
                         help="run session 1 even when the ledger has nothing selectable, after a person widened the rules")
     parser.add_argument("--no-new-work", action="store_true",
                         help="this run only answers what owners raised (reviews, answers, green lights); the project's stored mode is untouched")
+    parser.add_argument("--finish-at", type=float, metavar="F",
+                        help="spend marker, 0 < F < 1: once F of --max-sessions or --max-hours is spent, the rest of the run is --no-new-work")
     parser.add_argument("--no-report", action="store_true", help="do not build or show the run report (a crew builds its own)")
     parser.add_argument("--go", action="store_true", help="really run; without it, print what would run")
     argv = list(sys.argv[1:] if argv is None else argv)
@@ -246,6 +263,8 @@ def main(argv=None):
         argv, command = argv[:split], argv[split + 1:]
     args = parser.parse_args(argv)
     args.command = command
+    if args.finish_at is not None and not 0 < args.finish_at < 1:
+        parser.error("--finish-at takes a share between 0 and 1, such as 0.8")
     result = run(args)
     print(json.dumps(result, ensure_ascii=False, indent=1))
     return 0 if result.get("ok") else 2

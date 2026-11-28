@@ -111,6 +111,24 @@ class Driver(unittest.TestCase):
         self.assertEqual((code, result["stopped"], result["sessions"]), (0, "no-new-work", 0))
         self.assertFalse((self.state / "mode.json").exists())
 
+    def test_finish_at_turns_new_work_off_at_the_spend_marker(self):
+        seen, grw_py = self.root / "seen.txt", Path(grind_loop.GRW)
+        agent = self.fake(f"""
+import os, subprocess, sys
+open({str(seen)!r}, 'a').write(os.environ.get('GRINDWRIGHT_NO_NEW_WORK', '0'))
+subprocess.run([sys.executable, {str(grw_py)!r}, '--state', {str(self.state)!r}, 'add', 'more ' + str(len(open({str(seen)!r}).read())), '--lane', 'code', '--source', 't', '--value', '1'], capture_output=True)
+""")
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = grind_loop.main(["p.md", "--state", str(self.state), "--max-sessions", "5", "--max-hours", "1",
+                                    "--finish-at", "0.6", "--go", "--", *agent])
+        result = json.loads(out.getvalue())
+        self.assertEqual((code, result["stopped"], result["sessions"], result["finish_from"]), (0, "no-new-work", 3, 4))
+        self.assertEqual(seen.read_text(), "000")
+        self.assertFalse((self.state / "mode.json").exists())
+        with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
+            grind_loop.main(["p.md", "--max-sessions", "1", "--max-hours", "1", "--finish-at", "1.5"])
+
     def test_stored_mode_stops_after_owner_work_without_no_progress(self):
         self.grw("new-work", "off")
         store = grw.Store(self.state)
