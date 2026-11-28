@@ -2,9 +2,14 @@
 
 ## Unreleased
 
+## 0.23.2 (2026-11-28)
+
+- Optional `meter` profile setting: a shell command that prints the token meter's reading. When set, every line grw.py writes to events.jsonl carries it as `mark` (read once per command run), so each milestone and decision shows how far into the spend it happened. Off by default. Reason: harvest, a long game-dev run log stamped with the meter reading.
+
 ## 0.23.1 (2026-11-28)
 
 - New `scripts/grind_decisions.py`: append-only decision log (`decisions.jsonl`, ids D001...) that keeps the owner's sentence word for word; `build` writes DECISIONS.md newest first, `check` exits 1 on a hand edit or a stale file. Before, `--owner-note` stored only a boolean and the owner's words were lost. Reason: harvest, owner-verbatim decision log.
+
 
 ## 0.23.0 (2026-11-28)
 
