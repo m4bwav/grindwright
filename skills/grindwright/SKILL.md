@@ -25,7 +25,8 @@ act on a road that is not confirmed, beyond work every road would include (bugs,
 ## The loop
 
 1. `grw.py session start [--budget N]`. It also syncs answers, finished renders, dead sessions' leases and the repo owner's new comments on your open PRs and any merge conflicts on them (`pr-sync`; resolve and push to the PR branch, or comment on the PR when a person must decide), and names the next action. Any
-   free text the owner wrote with the start command, or a direct request in the session, is the top priority, road or not: `grw.py add ... --owner-note`. Feedback relayed
+   free text the owner wrote with the start command, or a direct request in the session, is the top priority, road or not: `grw.py add ... --owner-note`. When the owner decides something, log it with their sentence word for word:
+   `grind_decisions.py add --words "<exactly what they said>" --changed "<what changed>"` (DECISIONS.md is generated; `check` catches hand edits). Feedback relayed
    for another person is authoritative: `grw.py relay <id> --person <who> --note ...`. Relay only words that person gave; "it looks ready" from anyone else is not their review.
 2. `grw.py next --claim` after that, which also claims `work` and `draft`. It names one action, in the profile's `order`:
    - `act-on-owner-note`: do that first. `act-on-answers`: do what the answers say, close the questions, then `grw.py resolve` with a rule per answer or
