@@ -2,7 +2,7 @@
 name: grindwright
 description: "Use to keep an indie game, or a long film, video or story project, moving like a solo maker who never stops: pick the most valuable work across lanes (art, animation, writing, voices, sound, music, shots, trailers, balance, testing, bugs, unfinished features, maintenance, marketing; for products and sites test gaps, npm updates, deprecations, feature ideas), do all work that needs no person, ask questions on issues, PRs or a decision page, and switch lanes instead of waiting. A ledger and selector rank value first, with human minutes as the discount. Use on 'grind on my game', 'keep working on the game', 'grind on my film', 'what should I work on next', 'everything is waiting on me', 'work through the backlog while I'm away', 'run unattended', or a continue prompt naming grindwright. Also 'refresh grindwright'. Not for one design question (ludowright), one juice pass (game-juice) or one asset."
 metadata:
-  version: "0.22.0"
+  version: "0.23.1"
 ---
 
 # grindwright
@@ -24,8 +24,8 @@ act on a road that is not confirmed, beyond work every road would include (bugs,
 
 ## The loop
 
-1. `grw.py session start [--budget N]`. It also syncs answers, finished renders, dead sessions' leases and the repo owner's new comments on your open PRs and any merge conflicts on them (`pr-sync`; resolve and push to the PR branch, or comment on the PR when a person must decide), and names the next action. Any
-   free text the owner wrote with the start command, or a direct request in the session, is the top priority, road or not: `grw.py add ... --owner-note`. Feedback relayed
+1. `grw.py session start [--budget N]`. It also syncs answers, finished renders, dead sessions' leases, the owner's new comments on your open PRs and their merge conflicts (`pr-sync`; resolve and push, or comment when a person must decide), and names the next action. Any
+   free text the owner wrote with the start command, or a direct request in the session, is the top priority, road or not: `grw.py add ... --owner-note`. Owner decisions: `grind_decisions.py add --words` (verbatim). Feedback relayed
    for another person is authoritative: `grw.py relay <id> --person <who> --note ...`. Relay only words that person gave; "it looks ready" from anyone else is not their review.
 2. `grw.py next --claim` after that, which also claims `work` and `draft`. It names one action, in the profile's `order`:
    - `act-on-owner-note`: do that first. `act-on-answers`: do what the answers say, close the questions, then `grw.py resolve` with a rule per answer or

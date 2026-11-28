@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+## 0.23.1 (2026-11-28)
+
+- New `scripts/grind_decisions.py`: append-only decision log (`decisions.jsonl`, ids D001...) that keeps the owner's sentence word for word; `build` writes DECISIONS.md newest first, `check` exits 1 on a hand edit or a stale file. Before, `--owner-note` stored only a boolean and the owner's words were lost. Reason: harvest, owner-verbatim decision log.
+
+## 0.23.0 (2026-11-28)
+
+- loop.md batch cycle: one-line naming rule for preview sheets put to the owner (number, subject, reading order, the agent's first choice, score against earlier picks). Reason: harvest preview-sheets-to-owner 2026-11-28 (a shipped previews folder read as file names only, with the developer's permission); the sheets already exist, only the naming convention was missing.
 - With acceptance labels on, an issue carrying the label is not work: `issue-sync` takes no new item from it and holds a known one that could be started, as a human-only label does; taking the label off sends the item back to triage. `issue-sync` also reads every page of open issues; before, it read the first 100, so a tracked issue past that looked closed and its item was marked done. Reason: owner request 2026-11-26.
 - With acceptance labels on, `issue-pr` opens the PR with `Moves #N to <label>` (the configured label, default `ready for acceptance`) instead of `Refs #N`, and the commit refusal suggests the same wording. `issue-acceptance` counts the phrase as a claim. No closing keyword means no repository setting has to change. Reason: owner request 2026-11-26.
 - `issue-pr` refuses, with acceptance labels on, a branch whose commits carry a closing keyword (Fixes/Closes/Resolves #N) and lists them: a keyword in a commit closes the issue when it reaches the default branch even when the PR says `Refs`. Reason: owner request 2026-11-26, after parked branches were found with `Fixes #N` in their commits.
