@@ -34,7 +34,7 @@ class VerifyGh(FakeGh):
         return [text for call, text in zip(self.calls, self.stdin) if call[:len(head)] == head]
 
 
-class Verify(Base):
+class VerifyBase(Base):
     profile_extra = {"work": {"issues": {"repo": "o/r", "lane_bug": "bugs", "lane_feature": "features"}}}
     steps = ("--verify", "Load the old save: the map opens", "--verify", "2. Open the shop: prices show")
 
@@ -62,6 +62,8 @@ class Verify(Base):
     def row(self):
         return grw_work.find_item(grw.Store(self.state).items(), self.item)
 
+
+class Verify(VerifyBase):
     def test_default_puts_the_steps_on_the_issue_only(self):
         code, out = self.open_pr()
         self.assertEqual((code, out["verify"]), (0, "issue"))
@@ -188,6 +190,77 @@ class Verify(Base):
         self.run_grw("issue-sync")
         self.run_grw("issue-close", self.item, "--evidence", "checked each part")
         self.assertIn("The steps to verify it are in PR #9.", self.fake.sent("issue", "comment")[-1])
+
+
+class StepsReview(VerifyBase):
+    """Work that changes a PR ends with its steps replaced or confirmed."""
+
+    def setUp(self):
+        super().setUp()
+        self.open_pr()
+        self.edit(self.item, lambda row: row["verify"].update(at="2020-01-01T00:00:00"))  # written before the review work began
+        self.fix = self.add("Address owner review on PR #9")
+        self.edit(self.fix, lambda row: row.update(review_of=9, pr_repo="o/r"))
+        self.run_grw("claim", self.fix)
+
+    def edit(self, item_id, change):
+        store = grw.Store(self.state)
+        items = store.items()
+        change(grw_work.find_item(items, item_id))
+        store.save_items(items)
+
+    def done(self, *more):
+        return self.run_grw("done", self.fix, "--evidence", "pushed the fix", "--oracle", "tests", *more)
+
+    def test_done_on_a_review_fix_is_refused_until_the_steps_are_looked_at(self):
+        code, out = self.done()
+        self.assertEqual(code, 2)
+        self.assertEqual(out["steps"], ["Load the old save: the map opens", "Open the shop: prices show"])
+        self.assertIn(f"issue-verify {self.item}", out["refused"][1])
+        self.assertIn("--steps-hold", out["refused"][2])
+        self.assertEqual(grw_work.find_item(grw.Store(self.state).items(), self.fix)["state"], "running")
+
+    def test_steps_hold_records_the_look_and_finishes(self):
+        self.assertEqual(self.done("--steps-hold", "  ")[0], 2)  # an empty reason is not a look
+        self.assertEqual(self.done("--steps-hold", "the fix only renamed a variable")[0], 0)
+        told = self.row()["verify"]
+        self.assertEqual(told["held"], "the fix only renamed a variable")
+        self.assertGreater(told["reviewed"], told["at"])
+        self.assertEqual([e["pr"] for e in grw.Store(self.state).events() if e["type"] == "verify-held"], ["9"])
+        self.assertEqual(len(self.fake.sent("issue", "comment")), 1)  # confirming posts nothing
+
+    def test_issue_verify_during_the_work_satisfies_it(self):
+        self.assertEqual(self.run_grw("issue-verify", self.item, "--verify", "Start a new game: the intro plays")[0], 0)
+        self.assertEqual(self.done()[0], 0)
+
+    def test_a_later_round_asks_again(self):
+        self.assertEqual(self.done("--steps-hold", "nothing a person sees changed")[0], 0)
+        self.edit(self.item, lambda row: row["verify"].update(reviewed="2020-01-02T00:00:00"))
+        self.edit(self.fix, lambda row: row.update(state="ready"))  # new owner comments reopened it
+        self.run_grw("claim", self.fix)
+        self.assertEqual(self.done()[0], 2)
+
+    def test_a_merge_conflict_item_is_gated_too(self):
+        self.edit(self.fix, lambda row: (row.pop("review_of"), row.update(conflict_of=9)))
+        self.assertEqual(self.done()[0], 2)
+
+    def test_no_gate_without_steps_for_another_pr_or_when_off(self):
+        self.edit(self.fix, lambda row: row.update(review_of=10))
+        self.assertEqual(self.done()[0], 0)
+        self.edit(self.fix, lambda row: row.update(review_of=9, state="ready"))
+        self.run_grw("claim", self.fix)
+        self.where("none")
+        self.assertEqual(self.done()[0], 0)
+
+    def test_sending_the_issue_item_back_to_review_of_its_pr_is_gated(self):
+        self.edit(self.item, lambda row: row.update(state="ready"))  # the owner replied on the issue; more went on the PR branch
+        self.run_grw("claim", self.item)
+        self.edit(self.item, lambda row: row["verify"].update(at="2020-01-01T00:00:00"))
+        code, out = self.run_grw("wait-human", self.item, "--pr", "9", "--person", "pat")
+        self.assertEqual(code, 2)
+        self.assertIn("steps", out)
+        self.assertEqual(self.run_grw("wait-human", self.item, "--pr", "9", "--person", "pat", "--steps-hold", "same behaviour")[0], 0)
+        self.assertEqual(self.row()["verify"]["held"], "same behaviour")
 
 
 if __name__ == "__main__":

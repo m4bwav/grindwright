@@ -270,6 +270,39 @@ def comment_id(url):
     return found.group(1) if found else None
 
 
+def steps_review_due(store, items, item, pr=None):
+    """The item whose PR this work changed, when its steps were written (or last confirmed) before the work began."""
+    number = pr or item.get("review_of") or item.get("conflict_of")
+    if not number or (store.profile().get("work", {}).get("issues") or {}).get("verification") == "none":
+        return None
+    began = item.get("started") or item.get("created") or ""
+    for other in items:
+        told = other.get("verify") or {}
+        if str(other.get("pr")) != str(number) or not told.get("steps"):
+            continue
+        if item.get("pr_repo") and other.get("pr_repo") and item["pr_repo"] != other["pr_repo"]:
+            continue
+        if max(told.get("at", ""), told.get("reviewed", "")) < began:
+            return other
+    return None
+
+
+def review_steps(store, items, item, hold, pr=None):
+    """A PR that changed keeps true steps: the work ends only once they were replaced (issue-verify) or read and
+    confirmed (--steps-hold). The refusal carries the steps, so they need no second fetch."""
+    due = steps_review_due(store, items, item, pr)
+    if not due:
+        return None
+    if not (hold or "").strip():
+        raise Refused([f"PR #{due['pr']} changed and its verification steps were written before this work: read them (steps, below) against what you changed",
+                       f"a step is now wrong or one is missing: grw.py issue-verify {due['id']} --verify \"<step>\" ... with every step, then repeat this command",
+                       "they still hold: repeat this command with --steps-hold \"<what you checked>\""], steps=due["verify"]["steps"])
+    due["verify"].update({"reviewed": stamp(), "held": hold.strip()})
+    touch(due)
+    store.event("verify-held", id=due["id"], issue=due.get("issue"), pr=str(due["pr"]), why=hold.strip())
+    return due["id"]
+
+
 def verify_pointer(item):
     """For a close-out comment: where the person checking the work finds the steps."""
     told = (item or {}).get("verify") or {}
