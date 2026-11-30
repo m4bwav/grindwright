@@ -17,13 +17,16 @@ class VerifyGh(FakeGh):
     def __init__(self):
         super().__init__()
         self.pr_body = ""
+        self.draft = False
 
     def run(self, *argv, stdin=None):
         out = super().run(*argv, stdin=stdin)
         if argv[:2] == ("pr", "create"):
             self.pr_body = stdin
         if argv[:2] == ("pr", "view"):
-            return json.dumps({"body": self.pr_body})
+            return json.dumps({"body": self.pr_body, "isDraft": self.draft})
+        if argv[:2] == ("pr", "ready"):
+            self.draft = False
         if argv[:2] == ("pr", "edit"):
             self.pr_body = stdin
         if argv[:2] == ("issue", "comment"):
@@ -261,6 +264,174 @@ class StepsReview(VerifyBase):
         self.assertIn("steps", out)
         self.assertEqual(self.run_grw("wait-human", self.item, "--pr", "9", "--person", "pat", "--steps-hold", "same behaviour")[0], 0)
         self.assertEqual(self.row()["verify"]["held"], "same behaviour")
+
+
+class ReadyNotDraft(VerifyBase):
+    """Steps are written when the PR is ready for review, never while it is a draft."""
+
+    def setUp(self):
+        super().setUp()
+        self.fake.pr_body = f"Closes #1\n\n{grw_work.MARKER}\n"  # opened early as a draft, outside issue-pr
+        self.fake.draft = True
+
+    def verify(self, *more):
+        return self.run_grw("issue-verify", self.item, "--pr", "9", "--verify", "Load the old save: the map opens", *more)
+
+    def wait(self):
+        return self.run_grw("wait-human", self.item, "--pr", "9", "--person", "pat")
+
+    def test_a_draft_gets_no_steps(self):
+        code, out = self.verify()
+        self.assertEqual(code, 2)
+        self.assertIn("draft", out["refused"][0])
+        self.assertIn("--ready", out["refused"][1])
+        self.assertEqual(self.fake.sent("issue", "comment") + self.fake.sent("pr", "edit") + self.fake.sent("pr", "ready"), [])
+        self.assertNotIn("verify", self.row())
+
+    def test_ready_marks_the_pr_ready_then_writes_them(self):
+        code, out = self.verify("--ready")
+        self.assertEqual((code, out["marked_ready"]), (0, True))
+        ready = [c for c in self.fake.calls if c[:2] == ("pr", "ready")]
+        self.assertEqual(ready, [("pr", "ready", "9", "-R", "o/r")])
+        self.assertLess(self.fake.calls.index(ready[0]), [c[:2] for c in self.fake.calls].index(("issue", "comment")))
+        self.assertIn("1. Load the old save: the map opens", self.fake.sent("issue", "comment")[-1])
+        self.assertEqual(self.row()["verify"]["pr"], "9")
+
+    def test_a_ready_pr_is_not_marked_again(self):
+        self.fake.draft = False
+        self.assertEqual(self.verify()[1]["marked_ready"], False)
+        self.assertEqual(self.fake.sent("pr", "ready"), [])
+
+    def test_review_of_a_draft_owes_no_steps(self):
+        self.assertEqual(self.wait()[0], 0)
+
+    def test_review_of_a_ready_pr_without_steps_is_refused(self):
+        self.fake.draft = False
+        code, out = self.wait()
+        self.assertEqual(code, 2)
+        self.assertIn(f"issue-verify {self.item} --pr 9", out["refused"][0])
+        self.assertEqual(self.row()["state"], "running")
+        self.assertEqual(self.verify()[0], 0)
+        self.assertEqual(self.wait()[0], 0)
+
+    def test_steps_written_for_an_earlier_pr_do_not_count(self):
+        self.fake.draft = False
+        self.verify()
+        code, out = self.run_grw("wait-human", self.item, "--pr", "12", "--person", "pat")
+        self.assertEqual(code, 2)
+        self.assertIn("PR #12", out["refused"][0])
+
+    def test_none_asks_for_nothing(self):
+        self.fake.draft = False
+        self.where("none")
+        self.assertEqual(self.wait()[0], 0)
+
+
+class NoIssue(VerifyBase):
+    """A PR with no issue follows the same setting: issue ignores it, pr writes the PR body, both also says so on the PR."""
+
+    def setUp(self):
+        super().setUp()
+        self.loose = self.add("Tidy the shop code")
+        self.fake.pr_body = "## Summary\n\nTidied.\n"
+        self.fake.calls.clear()
+        self.fake.stdin.clear()
+
+    def verify(self, *more, item=None):
+        return self.run_grw("pr-verify", item or self.loose, "--pr", "9", "--verify", "Open the shop: prices show", *more)
+
+    def wait(self, *more):
+        return self.run_grw("wait-human", self.loose, "--pr", "9", "--person", "pat", *more)
+
+    def loose_row(self):
+        return grw_work.find_item(grw.Store(self.state).items(), self.loose)
+
+    def test_issue_setting_ignores_a_pr_with_no_issue(self):
+        code, out = self.verify()
+        self.assertEqual((code, out["written"]), (0, False))
+        self.assertIn("no issue", out["why"])
+        self.assertEqual(self.wait()[0], 0)
+        self.assertEqual(self.fake.calls, [])
+        self.assertNotIn("verify", self.loose_row())
+
+    def test_none_ignores_it_too(self):
+        self.where("none")
+        self.assertEqual(self.verify()[1]["written"], False)
+        self.assertEqual(self.wait()[0], 0)
+        self.assertEqual(self.fake.calls, [])
+
+    def test_pr_setting_writes_the_pr_body_and_no_comment(self):
+        self.where("pr")
+        code, out = self.wait()
+        self.assertEqual(code, 2)
+        self.assertIn(f"pr-verify {self.loose} --pr 9", out["refused"][0])
+        code, out = self.verify()
+        self.assertEqual((code, out["written"], out["steps"]), (0, True, 1))
+        self.assertTrue(self.fake.pr_body.startswith("## Summary\n\nTidied."))
+        self.assertIn("## How to verify\n\n1. Open the shop: prices show", self.fake.pr_body)
+        self.assertEqual(self.fake.sent("pr", "comment") + self.fake.sent("issue", "comment"), [])
+        row = self.loose_row()
+        self.assertEqual((row["pr"], row["verify"]["where"], row["verify"]["pr"]), ("9", "pr", "9"))
+        self.assertEqual(self.wait()[0], 0)
+
+    def test_both_writes_the_pr_body_and_says_once_that_no_issue_is_assigned(self):
+        self.where("both")
+        self.assertEqual(self.verify()[0], 0)
+        self.assertIn("1. Open the shop: prices show", self.fake.pr_body)
+        said = self.fake.sent("pr", "comment")
+        self.assertEqual(len(said), 1)
+        self.assertIn("No issue is assigned", said[0])
+        self.assertIn(grw_work.MARKER, said[0])
+        self.assertEqual(self.fake.sent("issue", "comment"), [])
+        self.assertEqual(self.run_grw("pr-verify", self.loose, "--verify", "Start a new game: the intro plays")[0], 0)
+        self.assertEqual(len(self.fake.sent("pr", "comment")), 1)  # replacing the steps does not say it again
+        self.assertEqual(self.fake.pr_body.count("## How to verify"), 1)
+        self.assertNotIn("Open the shop", self.fake.pr_body)
+
+    def test_a_draft_gets_no_steps_until_ready(self):
+        self.where("pr")
+        self.fake.draft = True
+        self.assertEqual(self.wait()[0], 0)
+        self.assertEqual(self.verify()[0], 2)
+        self.assertNotIn("How to verify", self.fake.pr_body)
+        self.assertEqual(self.verify("--ready")[1]["marked_ready"], True)
+        self.assertIn("How to verify", self.fake.pr_body)
+
+    def test_placeholder_steps_are_refused(self):
+        self.where("pr")
+        self.assertEqual(self.run_grw("pr-verify", self.loose, "--pr", "9", "--verify", "TODO")[0], 2)
+        self.assertEqual(self.run_grw("pr-verify", self.loose, "--verify", "Open the shop: prices show")[0], 2)  # no PR named
+        self.assertEqual(self.fake.sent("pr", "edit"), [])
+
+    def test_an_issue_item_is_sent_to_issue_verify(self):
+        code, out = self.verify(item=self.item)
+        self.assertEqual(code, 2)
+        self.assertIn("issue-verify", out["refused"][0])
+
+    def test_a_review_fix_on_it_names_pr_verify(self):
+        self.where("pr")
+        self.verify()
+        store = grw.Store(self.state)
+        items = store.items()
+        grw_work.find_item(items, self.loose)["verify"]["at"] = "2020-01-01T00:00:00"
+        store.save_items(items)
+        fix = self.add("Address owner review on PR #9")
+        items = store.items()
+        grw_work.find_item(items, fix).update(review_of=9, pr_repo="o/r")
+        store.save_items(items)
+        self.run_grw("claim", fix)
+        code, out = self.run_grw("done", fix, "--evidence", "pushed the fix", "--oracle", "tests")
+        self.assertEqual(code, 2)
+        self.assertIn(f"pr-verify {self.loose}", out["refused"][1])
+
+    def test_a_project_with_no_issue_tracker_sets_it_under_prs(self):
+        path = self.state / "profile.json"
+        profile = json.loads(path.read_text(encoding="utf-8"))
+        profile["work"] = {"prs": {"repo": "o/r", "verification": "pr"}}
+        path.write_text(json.dumps(profile), encoding="utf-8")
+        self.assertEqual(self.wait()[0], 2)
+        self.assertEqual(self.verify()[1]["written"], True)
+        self.assertEqual(self.wait()[0], 0)
 
 
 if __name__ == "__main__":
