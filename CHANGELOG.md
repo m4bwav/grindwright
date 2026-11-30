@@ -3,6 +3,8 @@
 ## Unreleased
 
 - `grw set ID blocked_by=...` now refuses a value that can never clear: not a list (a bare id was stored as a string), the item itself, an unknown id, or a dependency cycle. `grw doctor` lists the same problems for the whole ledger under `dependencies`. Before, `set` accepted A waits on B, B on A; both items were deferred forever and `next` said nothing was selectable (held-out 3-cycle: 3 value-3 items starved, now refused and `next` returns work). Reason: harvest gh-claude-task-master, idea from Task Master's dependency validation (eyaltoledano/claude-task-master, MIT with Commons Clause, so idea only), written fresh.
+- `grind_loop` treats a pass as a usage limit when its JSON result says `is_error` and the text names a limit, even with exit 0. Before, only a non-zero exit counted, so such a pass was taken for a session that changed nothing. Reason: research refresh 2026-11-30 (R-20261130-2).
+- chaining.md: the usage-limit line now names Claude Code's retry watchdog variables and how they interact with `--session-minutes`. Before, it said the behaviour was undocumented. Reason: research refresh 2026-11-30 (R-20261130-1).
 
 ## 0.24.0 (2026-11-28)
 

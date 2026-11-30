@@ -23,8 +23,12 @@ Why an outer driver (survey, 2026-11-03, `ai-docs/research/` in the plugin repo)
   to ask. Refused tool calls are worth reading after a run.
 - Documented flags change (`--bare` is to become the `-p` default and drops plugins and hooks). Pin flags, and use
   `--require-text` so a session without the plugin stops the run.
-- What `claude -p` does at a subscription usage limit was not documented when checked. The driver's limit detection
-  is a text match; test it before trusting a long run.
+- At a subscription usage limit (docs read 2026-11-30): with `CLAUDE_CODE_RETRY_WATCHDOG=1` a request waits for the
+  session or weekly limit to reset, and `CLAUDE_CODE_RETRY_WATCHDOG_MAX_USAGE_LIMIT_WAIT_MS` fails it at once when the
+  reset is further away than that cap. To the driver such a wait looks like a hung session, so leave the watchdog off,
+  or keep the cap under `--session-minutes`. Without it, the exit code and output at a limit are still undocumented.
+  The driver's limit detection is a text match on a failed pass (a non-zero exit, or `is_error` in the JSON result,
+  which has been reported with exit 0); test it before trusting a long run.
 
 ## Run report
 

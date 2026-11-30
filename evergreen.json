@@ -13,9 +13,9 @@
   "source": null,
   "topic": "autonomous and chained agent work on indie games: loops, work ledgers, task selection, human escalation, usage limits, Claude Code unattended mechanics",
   "tier": "fast",
-  "interval_days": 21,
-  "last_checked": "2026-11-03",
-  "next_due": "2026-11-24",
+  "interval_days": 10.5,
+  "last_checked": "2026-11-30",
+  "next_due": "2026-12-11",
   "verify_at_use": false,
   "volatile_claims": [],
   "contradiction": null,
@@ -32,12 +32,18 @@
       "m": null,
       "interval_after": 21,
       "note": "created"
+    },
+    {
+      "date": "2026-11-30",
+      "m": 0.5,
+      "interval_after": 10.5,
+      "note": "watchdog usage-limit mode documented; is_error on exit 0 handled; other chaining claims hold"
     }
   ],
   "counts": {
     "learnings": 0,
     "changes": 0,
-    "research": 0,
+    "research": 1,
     "tests": 0
   },
   "consolidate_every": 25,
