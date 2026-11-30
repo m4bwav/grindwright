@@ -307,8 +307,10 @@ def issue_sync(store, items):
                 evidence = "issue closed on GitHub"
             elif item["state"] == "waiting-on-human" and item.get("pr"):
                 fate = pr_fate(store, item.get("pr_repo") or repo, item["pr"])  # an open PR keeps the item waiting on it
-                evidence = {"closed": f"issue closed on GitHub; PR {item['pr']} closed without merging"}.get(
-                    fate, f"PR {item['pr']} merged and the issue is closed" if fate != "open" else None)
+                if fate == "closed":
+                    evidence = f"issue closed on GitHub; PR {item['pr']} closed without merging"
+                elif fate != "open":
+                    evidence = f"PR {item['pr']} merged and the issue is closed"
             if evidence:
                 item.update({"state": "done", "evidence": evidence, "oracle": "human", "finished": stamp()})
                 item.pop("lease_until", None)
