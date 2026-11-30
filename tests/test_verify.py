@@ -101,8 +101,31 @@ class Verify(Base):
         self.where("ticket")
         code, out = self.open_pr()
         self.assertEqual(code, 2)
-        self.assertIn('"issue", "pr" or "both"', out["refused"][0])
+        self.assertIn('"issue", "pr", "both" or "none"', out["refused"][0])
         self.assertEqual(self.fake.sent("pr", "create"), [])
+
+    def test_none_asks_for_no_steps_and_writes_none(self):
+        self.where("none")
+        code, out = self.run_grw("issue-pr", self.item, "--branch", "b", "--title", "Fix crash", "--why", "g", "--why-not", "r", "--evidence", "t")
+        self.assertEqual((code, out["verify"]), (0, "none"))
+        comment = self.fake.sent("issue", "comment")[-1]
+        self.assertIn("Pull request for review: " + out["pr"], comment)
+        for text in (comment, self.fake.pr_body):
+            self.assertNotIn("verify", text.lower())
+        self.assertNotIn("verify", self.row())
+        self.fake.pulls[9] = {"merged_at": "2026-01-02T00:00:00Z"}
+        self.run_grw("issue-sync")
+        self.assertEqual(self.run_grw("issue-close", self.item, "--evidence", "checked each part")[0], 0)
+        self.assertNotIn("verify", self.fake.sent("issue", "comment")[-1].lower())
+
+    def test_none_ignores_steps_given_anyway_and_refuses_issue_verify(self):
+        self.where("none")
+        self.assertEqual(self.open_pr()[0], 0)
+        self.assertNotIn("Load the old save", self.fake.pr_body + self.fake.sent("issue", "comment")[-1])
+        code, out = self.run_grw("issue-verify", self.item, "--verify", "Load the old save: the map opens")
+        self.assertEqual(code, 2)
+        self.assertIn('"none"', out["refused"][0])
+        self.assertEqual(len(self.fake.sent("issue", "comment")), 1)
 
     def test_banned_words_in_a_step_are_refused_before_the_pr_opens(self):
         path = self.state / "profile.json"

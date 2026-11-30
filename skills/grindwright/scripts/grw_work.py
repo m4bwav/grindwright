@@ -220,16 +220,16 @@ def post_issue_comment(store, repo, number, text):
 
 # --- Verification steps: what a person does to check the change, written where the project reads -------------
 
-VERIFY_WHERE = ("issue", "pr", "both")
+VERIFY_WHERE = ("issue", "pr", "both", "none")
 VERIFY_START, VERIFY_END = "<!-- grw-verify -->", "<!-- /grw-verify -->"
 VERIFY_EMPTY = re.compile(r"(?i)^\W*(?:todo|tbd|n/?a|none|nothing|placeholder|see (?:the )?(?:pr|above|description))?\W*$")
 
 
 def verify_where(config):
-    """Where the steps go: the issue (the default), the PR, or both."""
+    """Where the steps go: the issue (the default), the PR, or both. "none": the project wants no steps."""
     where = (config or {}).get("verification", "issue")
     if where not in VERIFY_WHERE:
-        raise Refused([f'"work.issues.verification" is {where!r}: use "issue", "pr" or "both"'])
+        raise Refused([f'"work.issues.verification" is {where!r}: use "issue", "pr", "both" or "none"'])
     return where
 
 
@@ -257,7 +257,9 @@ def with_verify(body, block):
 
 
 def verify_comment(url, steps, where):
-    """The issue comment that links the PR. It carries the steps unless they go to the PR only."""
+    """The issue comment that links the PR. It carries the steps unless they go to the PR only, or are off."""
+    if where == "none":
+        return f"Pull request for review: {url}"
     if where == "pr":
         return f"Pull request for review: {url}\n\nThe steps to verify it are in the pull request."
     return f"Pull request for review: {url}\n\n{verify_block(steps)}"
@@ -1120,7 +1122,8 @@ def cmd_issue_pr(store, args):
     items = store.items()
     item = issue_item(items, args.id)
     refuse_new_work(store, "issue-pr", item)
-    where, steps = verify_where(config), verify_steps(args.verify)
+    where = verify_where(config)
+    steps = verify_steps(args.verify) if where != "none" else []  # off: nothing is asked for, and steps given anyway are not written
     refuse_banned(store, " ".join(steps), "verification steps")
     repo, number = config["repo"], item["issue"]
     hits = find_overlaps(repo, args.title, number, args.base, args.branch)
@@ -1143,7 +1146,7 @@ def cmd_issue_pr(store, args):
                            "before it has a PR), or squash the branch into one commit without the keyword"] + hits)
     body = (f"{link}\n\n{series}Opened by an AI agent (session `{store.sid}`) for human review. Nothing merges without a person.\n\n"
             f"## Why this is a good idea\n{args.why}\n\n## Why it may not be\n{args.why_not}\n\n## What was checked\n{args.evidence}\n\n"
-            + (verify_block(steps) + "\n\n" if where != "issue" else "") + f"{MARKER}\n")
+            + (verify_block(steps) + "\n\n" if where in ("pr", "both") else "") + f"{MARKER}\n")
     refuse_banned(store, body + " " + args.title, "PR text")
     command = ["pr", "create", "-R", repo, "--head", args.branch, "--title", args.title, "--body-file", "-"]
     if args.base:
@@ -1158,7 +1161,8 @@ def cmd_issue_pr(store, args):
     pr = url.rstrip("/").rsplit("/", 1)[-1]
     comment = post_issue_comment(store, repo, number, verify_comment(url, steps, where))
     item.update({"state": "waiting-on-human", "pr": pr, "pr_repo": repo, "waits_for": f"review of {url}", "pr_url": url})
-    item["verify"] = dict({"steps": steps, "where": where, "at": stamp()}, **({"comment": comment} if where != "pr" else {}))
+    if where != "none":
+        item["verify"] = dict({"steps": steps, "where": where, "at": stamp()}, **({"comment": comment} if where != "pr" else {}))
     if args.person:
         item["person"] = args.person
     item.pop("lease_until", None)
@@ -1174,7 +1178,10 @@ def cmd_issue_pr(store, args):
 def cmd_issue_verify(store, args):
     """The change moved after the PR opened (a review fix, a redo): replace the steps where they were written."""
     config = work(store, "issues")
-    where, steps = verify_where(config), verify_steps(args.verify)
+    where = verify_where(config)
+    if where == "none":
+        raise Refused(['verification steps are off for this project: "work.issues.verification" is "none"'])
+    steps = verify_steps(args.verify)
     refuse_banned(store, " ".join(steps), "verification steps")
     items = store.items()
     item = issue_item(items, args.id)
