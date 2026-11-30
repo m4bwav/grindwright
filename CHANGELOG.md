@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Verification steps. `issue-pr` now takes `--verify "<step>"`, one per step a person follows to check the change and what they should see, and refuses to open the PR without a real one. New `work.issues.verification` says where they are written: `"issue"` (default, in the comment that links the PR), `"pr"` (a `How to verify` section in the PR body) or `"both"`. New `issue-verify <id> --verify ...` replaces the steps after a review fix or a redo, editing the issue comment and the PR body in place, and adds them to a PR opened earlier. The close-out and acceptance comments link the steps, and the ledger item keeps them in `verify`. Before, the PR said what the agent had checked, and the person had to work out how to check it themselves. Reason: owner request 2026-11-30, with the ticket as the preferred place.
 - `grw set ID blocked_by=...` now refuses a value that can never clear: not a list (a bare id was stored as a string), the item itself, an unknown id, or a dependency cycle. `grw doctor` lists the same problems for the whole ledger under `dependencies`. Before, `set` accepted A waits on B, B on A; both items were deferred forever and `next` said nothing was selectable (held-out 3-cycle: 3 value-3 items starved, now refused and `next` returns work). Reason: harvest gh-claude-task-master, idea from Task Master's dependency validation (eyaltoledano/claude-task-master, MIT with Commons Clause, so idea only), written fresh.
 
 ## 0.24.0 (2026-11-28)
