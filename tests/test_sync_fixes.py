@@ -423,3 +423,18 @@ class Output(Base):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class OldestPython(unittest.TestCase):
+    """The skill must run on Python 3.9, and only the 3.9 jobs of the pipeline would notice a newer call."""
+
+    def test_no_script_passes_newline_to_write_text(self):
+        import ast
+        scripts = Path(grw.__file__).resolve().parent
+        found = []
+        for path in sorted(scripts.glob("*.py")):
+            for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+                if (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "write_text"
+                        and any(k.arg == "newline" for k in node.keywords)):
+                    found.append(f"{path.name}:{node.lineno}")
+        self.assertEqual(found, [], "Path.write_text(newline=...) needs Python 3.10: write bytes instead")

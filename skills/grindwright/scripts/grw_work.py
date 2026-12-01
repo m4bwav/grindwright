@@ -693,7 +693,8 @@ def pr_watch(store):
 
 
 def save_pr_watch(store, watch):
-    (Path(store.root) / WATCH_FILE).write_text(json.dumps(watch, sort_keys=True) + "\n", encoding="utf-8", newline="\n")
+    # Bytes, not write_text(newline=...): that argument needs Python 3.10 and this file must run on 3.9.
+    (Path(store.root) / WATCH_FILE).write_bytes((json.dumps(watch, sort_keys=True) + "\n").encode("utf-8"))
 
 
 def pr_moved(pr, entry):
@@ -740,7 +741,7 @@ def open_pr_count(store, repo, named=None, fresh=False):
     authors = set(named or [agent_login(store)])
     count = len([p for p in open_pulls(store, repo) if (p.get("user") or {}).get("login") in authors])
     try:
-        path.write_text(json.dumps({"key": key, "at": time.time(), "open": count}) + "\n", encoding="utf-8", newline="\n")
+        path.write_bytes((json.dumps({"key": key, "at": time.time(), "open": count}) + "\n").encode("utf-8"))
     except OSError:
         pass  # a read-only state folder only loses the saving
     return count
