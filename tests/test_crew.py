@@ -386,7 +386,7 @@ class Issues(Base):
         item = self.synced()[0]
         self.run_grw("issue-accept", item)
         self.run_grw("claim", item)
-        code, out = self.run_grw("issue-pr", item, "--branch", "b", "--title", "Fix crash", "--why", "good", "--why-not", "risky", "--evidence", "tests")
+        code, out = self.run_grw("issue-pr", item, "--branch", "b", "--title", "Fix crash", "--why", "good", "--why-not", "risky", "--evidence", "tests", "--verify", "Load the old save: the map opens")
         self.assertEqual(code, 0)
         for text in ("Closes #1", "good", "risky", "tests"):
             self.assertIn(text, self.fake.stdin[-2])
@@ -398,7 +398,7 @@ class Issues(Base):
         item = self.synced()[0]
         self.run_grw("issue-accept", item)
         self.run_grw("claim", item)
-        self.run_grw("issue-pr", item, "--branch", "b", "--title", "Fix crash", "--why", "g", "--why-not", "r", "--evidence", "t")
+        self.run_grw("issue-pr", item, "--branch", "b", "--title", "Fix crash", "--why", "g", "--why-not", "r", "--evidence", "t", "--verify", "Load the old save: the map opens")
         return item
 
     def test_merged_pr_turns_into_closeout_then_close(self):

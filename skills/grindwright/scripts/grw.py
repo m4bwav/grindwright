@@ -1299,6 +1299,8 @@ def cmd_wait_human(store, args):
         failures.append(f"batch of {args.batch} is under {person}'s minimum of {minimum}")
     if failures:
         raise Refused(failures)
+    if args.pr:
+        grw_work.review_steps(store, items, item, getattr(args, "steps_hold", None), pr=args.pr)
     item.update({"state": "waiting-on-human", "person": person, "waits_for": args.why or (f"review of PR {args.pr}" if args.pr else "answers on the askwright set")})
     if args.set:
         item["set"] = str(args.set)
@@ -1536,6 +1538,7 @@ def cmd_done(store, args):
     if kind in ASSET_KINDS and not args.provenance:
         raise Refused(["generated assets need --provenance (tool, model, seed or source) for store disclosure"])
     pictures = shots(store, item, args)
+    grw_work.review_steps(store, items, item, getattr(args, "steps_hold", None))  # log reuses done and has no such flag
     item.update({"state": "done", "evidence": args.evidence, "oracle": args.oracle, "finished": stamp()})
     remote_release(store, item)
     if args.provenance:
@@ -2216,6 +2219,7 @@ def build_parser():
     p.add_argument("--person")
     p.add_argument("--why")
     p.add_argument("--pr")
+    p.add_argument("--steps-hold", help="the PR's verification steps were read against this change and still hold: what you checked")
     p.add_argument("--batch", type=int)
     p.add_argument("--tail", action="store_true", help="fewer than the batch minimum are left in the whole lane")
 
@@ -2246,6 +2250,7 @@ def build_parser():
     p.add_argument("id")
     p.add_argument("--evidence", required=True)
     p.add_argument("--oracle", choices=ORACLES, required=True, help="the strongest check it passed")
+    p.add_argument("--steps-hold", help="the PR's verification steps were read against this change and still hold: what you checked")
     p.add_argument("--provenance", help="tool, model, seed or source of a generated asset")
     p.add_argument("--shots", action="append", help="screenshots of a visible change, comma-separated or repeated (repo-relative paths or URLs)")
     p.add_argument("--no-shots", help="why a visible change has no screenshot")
