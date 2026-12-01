@@ -12,7 +12,7 @@ State lives in one folder (default ai-docs/grind in the current directory, or --
   BOARD.md, WAITING.md  generated for people: who works where, which decisions are waited on
   pr_watch.json, slots.json  what the last sync read of each open PR, and the open PR count; safe to delete
 
-Every command prints one JSON object on one line (--pretty indents it), except plan, which prints markdown. Exit 0 ok, 1 usage or
+Every command prints one JSON object on one line (--pretty, or "pretty": true in the profile, indents it), except plan, which prints markdown. Exit 0 ok, 1 usage or
 state error, 2 a gate refused (the JSON says why). Standard library only, Python 3.9 or newer.
 """
 import argparse
@@ -2183,12 +2183,23 @@ def cmd_approved(store, args):
 
 # ---------------------------------------------------------------- parser
 
+def indent_for(store, args):
+    """One line unless asked: --pretty or --no-pretty on the command wins, then "pretty": true in the profile."""
+    pretty = args.pretty
+    if pretty is None:
+        try:
+            pretty = read_json(store.profile_path, {}).get("pretty") is True
+        except (ValueError, AttributeError, OSError):
+            pretty = False
+    return 1 if pretty else None
+
+
 def build_parser():
     parser = argparse.ArgumentParser(prog="grw.py", description=__doc__.split("\n")[0])
     parser.add_argument("--version", action="version", version=VERSION)
     parser.add_argument("--state", default=os.environ.get("GRINDWRIGHT_STATE", "ai-docs/grind"), help="state folder")
     parser.add_argument("--session", default=os.environ.get("GRINDWRIGHT_SESSION", SOLO), help="this session's name when several share the state")
-    parser.add_argument("--pretty", action="store_true", help="indent the JSON for a person; the default is one line, which costs an agent fewer tokens")
+    parser.add_argument("--pretty", action=argparse.BooleanOptionalAction, default=None, help="indent the JSON for a person; the default is one line, which costs an agent fewer tokens, unless the profile sets \"pretty\": true")
     sub = parser.add_subparsers(dest="command", required=True)
 
     def add(name, func, help_text=""):
@@ -2437,13 +2448,13 @@ def main(argv=None):
                 if args.command != "init":
                     write_board(store)
     except Refused as refusal:
-        print(json.dumps(dict({"ok": False, "refused": refusal.reasons}, **refusal.extra), ensure_ascii=False, indent=1 if args.pretty else None))
+        print(json.dumps(dict({"ok": False, "refused": refusal.reasons}, **refusal.extra), ensure_ascii=False, indent=indent_for(store, args)))
         return 2
     if isinstance(result, str):
         sys.stdout.write(result)
     else:
         code = result.pop("exit", 0)
-        print(json.dumps(dict({"ok": code == 0}, **result), ensure_ascii=False, indent=1 if args.pretty else None))
+        print(json.dumps(dict({"ok": code == 0}, **result), ensure_ascii=False, indent=indent_for(store, args)))
         return code
     return 0
 

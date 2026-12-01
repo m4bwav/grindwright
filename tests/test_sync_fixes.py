@@ -370,6 +370,20 @@ class Output(Base):
         refused = self.text("issue-sync")  # no work.issues block: a refusal
         self.assertEqual((refused.count("\n"), json.loads(refused)["ok"]), (1, False))
 
+    def test_the_profile_can_make_indented_the_default(self):
+        self.add("alpha")
+        plain = self.text("rank", "--no-probe")
+        path = self.state / "profile.json"
+        profile = json.loads(path.read_text(encoding="utf-8"))
+        path.write_bytes(json.dumps(dict(profile, pretty=True)).encode("utf-8"))
+        pretty = self.text("rank", "--no-probe")
+        self.assertGreater(pretty.count("\n"), 5)
+        self.assertEqual(json.loads(plain), json.loads(pretty))
+        self.assertGreater(self.text("issue-sync").count("\n"), 1)  # a refusal follows the profile too
+        self.assertEqual(self.text("--no-pretty", "rank", "--no-probe").count("\n"), 1)  # the flag wins
+        path.write_bytes(json.dumps(dict(profile, pretty="yes")).encode("utf-8"))
+        self.assertEqual(self.text("rank", "--no-probe").count("\n"), 1)  # only true turns it on
+
     def test_rank_prints_the_top_and_the_totals(self):
         for n in range(12):
             self.add(f"item number {n} of the batch")

@@ -83,7 +83,7 @@ A sync asks GitHub only for what may have changed. It lists the open PRs once. F
 
 A GitHub call that hangs or answers with an error page is a refusal for that lane only (`issues` or `prs` carries `error`); the rest of the sync goes on and the next one tries again. No answer is never read as "gone".
 
-`session start` prints what moved and the waits as counts per person (`still_waiting.on_people`); `grw.py sync` and `WAITING.md` hold the full list. `rank` prints the top 10 ranked and deferred items with the totals (`--top N`, `--all`); `next` and `session check` cut a long deferred list the same way. Output is one line of JSON; `--pretty` before the command indents it for a person.
+`session start` prints what moved and the waits as counts per person (`still_waiting.on_people`); `grw.py sync` and `WAITING.md` hold the full list. `rank` prints the top 10 ranked and deferred items with the totals (`--top N`, `--all`); `next` and `session check` cut a long deferred list the same way. Output is one line of JSON; `--pretty` before the command, or `"pretty": true` in the profile, indents it for a person.
 
 ## Tickets: bugs and features
 
