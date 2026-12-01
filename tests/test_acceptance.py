@@ -242,7 +242,7 @@ class Acceptance(Base):
         self.run_grw("issue-sync")
         item = next(i["id"] for i in grw.Store(self.state).items() if i.get("issue") == 1)
         self.run_grw("issue-accept", item)
-        self.run_grw("issue-pr", item, "--branch", "b", "--title", "Fix crash", "--why", "g", "--why-not", "r", "--evidence", "t")
+        self.run_grw("issue-pr", item, "--branch", "b", "--title", "Fix crash", "--why", "g", "--why-not", "r", "--evidence", "t", "--verify", "Load the old save: the map opens")
         body = next(s for c, s in zip(self.fake.calls, self.fake.stdin) if c[:2] == ("pr", "create"))
         self.assertTrue(body.startswith("Moves #1 to ready for acceptance"), body[:40])
         self.assertNotIn("Closes #1", body)
@@ -260,7 +260,7 @@ class Acceptance(Base):
         self.run_grw("issue-sync")
         item = next(i["id"] for i in grw.Store(self.state).items() if i.get("issue") == 1)
         self.run_grw("issue-accept", item)
-        argv = ("issue-pr", item, "--branch", "b", "--title", "Fix crash", "--why", "g", "--why-not", "r", "--evidence", "t")
+        argv = ("issue-pr", item, "--branch", "b", "--title", "Fix crash", "--why", "g", "--why-not", "r", "--evidence", "t", "--verify", "Load the old save: the map opens")
         code, out = self.run_grw(*argv)
         self.assertEqual(code, 2, out)
         self.assertIn("Fixes #1", " ".join(out["refused"]))
@@ -273,7 +273,7 @@ class Acceptance(Base):
         item = self.run_grw("issue-sync")[1]["new"][0]
         self.run_grw("issue-accept", item)
         self.run_grw("claim", item)
-        self.run_grw("issue-pr", item, "--branch", "b", "--title", "Fix crash", "--why", "g", "--why-not", "r", "--evidence", "t")
+        self.run_grw("issue-pr", item, "--branch", "b", "--title", "Fix crash", "--why", "g", "--why-not", "r", "--evidence", "t", "--verify", "Load the old save: the map opens")
         self.fake.pulls[9] = {"merged_at": "2026-01-02T00:00:00Z"}
         self.assertEqual(self.run_grw("issue-sync")[1]["closeout"], [item])
         code, out = self.run_grw("issue-close", item, "--evidence", "all three steps play")
@@ -286,7 +286,7 @@ class Acceptance(Base):
         item = self.run_grw("issue-sync")[1]["new"][0]
         self.run_grw("issue-accept", item)
         self.run_grw("claim", item)
-        self.run_grw("issue-pr", item, "--branch", "b", "--title", "Fix crash", "--why", "g", "--why-not", "r", "--evidence", "t")
+        self.run_grw("issue-pr", item, "--branch", "b", "--title", "Fix crash", "--why", "g", "--why-not", "r", "--evidence", "t", "--verify", "Load the old save: the map opens")
         self.fake.pulls[9] = {"merged_at": "2026-01-02T00:00:00Z"}
         self.fake.issues = [issue(1, "Crash", ("bug", "ready for acceptance"))]
         report = self.run_grw("issue-sync")[1]

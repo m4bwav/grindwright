@@ -35,7 +35,8 @@ class FullSync(Base):
         self.item = self.run_grw("issue-sync")[1]["new"][0]
         self.run_grw("issue-accept", self.item)
         self.run_grw("claim", self.item)
-        self.run_grw("issue-pr", self.item, "--branch", "b", "--title", "Fix crash", "--why", "g", "--why-not", "r", "--evidence", "t")
+        self.run_grw("issue-pr", self.item, "--branch", "b", "--title", "Fix crash", "--why", "g", "--why-not", "r", "--evidence", "t",
+                     "--verify", "Load the old save: the map opens")
 
     def row(self, item_id=None):
         return grw_work.find_item(grw.Store(self.state).items(), item_id or self.item)
@@ -349,7 +350,8 @@ class SlotCount(Base):
         self.run_grw("issue-accept", item)
         self.run_grw("claim", item)
         self.assertEqual(self.slots()["open"], 1)
-        self.run_grw("issue-pr", item, "--branch", "b", "--title", "Fix crash", "--why", "g", "--why-not", "r", "--evidence", "t")
+        self.run_grw("issue-pr", item, "--branch", "b", "--title", "Fix crash", "--why", "g", "--why-not", "r", "--evidence", "t",
+                     "--verify", "Load the old save: the map opens")
         self.assertFalse((self.state / grw_work.SLOTS_FILE).exists())
 
 

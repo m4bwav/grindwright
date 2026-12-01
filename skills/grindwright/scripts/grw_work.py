@@ -250,10 +250,156 @@ def refuse_banned(store, text, where):
         raise Refused([f"banned words in the {where}: " + ", ".join(bans)])
 
 
+def agent_comment(store, text):
+    return f"{agent_line(store)}\n\n{text}\n\n{MARKER}\n"
+
+
 def post_issue_comment(store, repo, number, text):
     refuse_banned(store, text, "comment")
-    body = f"{agent_line(store)}\n\n{text}\n\n{MARKER}\n"
-    return gh("issue", "comment", str(number), "-R", repo, "--body-file", "-", stdin=body).strip()
+    return gh("issue", "comment", str(number), "-R", repo, "--body-file", "-", stdin=agent_comment(store, text)).strip()
+
+
+# --- Verification steps: what a person does to check the change, written where the project reads -------------
+
+VERIFY_WHERE = ("issue", "pr", "both", "none")
+VERIFY_START, VERIFY_END = "<!-- grw-verify -->", "<!-- /grw-verify -->"
+VERIFY_EMPTY = re.compile(r"(?i)^\W*(?:todo|tbd|n/?a|none|nothing|placeholder|see (?:the )?(?:pr|above|description))?\W*$")
+
+
+def verify_where(config):
+    """Where the steps go: the issue (the default), the PR, or both. "none": the project wants no steps."""
+    where = (config or {}).get("verification", "issue")
+    if where not in VERIFY_WHERE:
+        raise Refused([f'"work.issues.verification" is {where!r}: use "issue", "pr", "both" or "none"'])
+    return where
+
+
+def verify_place(store):
+    """The setting as written: work.issues.verification, or work.prs.verification in a project with no issue tracker."""
+    block = store.profile().get("work", {})
+    return (block.get("issues") or block.get("prs") or {}).get("verification", "issue")
+
+
+def pr_draft(repo, pr):
+    return bool(json.loads(gh("pr", "view", str(pr), "-R", repo, "--json", "isDraft") or "{}").get("isDraft"))
+
+
+def ready_for_steps(repo, pr, ready):
+    """Steps are written when a person is asked to look, so never on a draft. --ready marks the PR ready first."""
+    if not pr_draft(repo, pr):
+        return False
+    if not ready:
+        raise Refused([f"PR #{pr} is a draft: verification steps are written when it is ready for review",
+                       "the work is finished: repeat this command with --ready, which marks the PR ready and writes them",
+                       "not finished: keep working, no steps are owed while it is a draft"])
+    gh("pr", "ready", str(pr), "-R", repo)
+    return True
+
+
+def told_pr(item):
+    """The PR an item's steps were written for."""
+    return str((item.get("verify") or {}).get("pr") or item.get("pr") or "")
+
+
+def verify_steps(raw):
+    """One step per --verify, with any numbering or bullet taken off. No real step, no PR."""
+    steps = [re.sub(r"^\s*(?:\d+[.)]|[-*])\s+", "", s).strip() for s in raw or []]
+    if not steps or any(VERIFY_EMPTY.match(s) for s in steps):
+        raise Refused(["give the steps a person follows to check this change, one --verify each: what to do (open, run, click) "
+                       "and what they should see. A placeholder is not a step"])
+    return steps
+
+
+def verify_block(steps):
+    rows = [f"{n}. " + step.replace("\n", "\n   ") for n, step in enumerate(steps, 1)]
+    return f"{VERIFY_START}\n## How to verify\n\n" + "\n".join(rows) + f"\n{VERIFY_END}"
+
+
+def with_verify(body, block):
+    """A PR body with its steps replaced in place, or added above the agent marker."""
+    body = body or ""
+    if VERIFY_START in body and VERIFY_END in body:
+        return re.sub(re.escape(VERIFY_START) + r".*?" + re.escape(VERIFY_END), lambda _: block, body, count=1, flags=re.S)
+    head, marker, tail = body.rpartition(MARKER)
+    return f"{head.rstrip()}\n\n{block}\n\n{marker}{tail}" if marker else f"{body.rstrip()}\n\n{block}\n"
+
+
+def verify_comment(url, steps, where):
+    """The issue comment that links the PR. It carries the steps unless they go to the PR only, or are off."""
+    if where == "none":
+        return f"Pull request for review: {url}"
+    if where == "pr":
+        return f"Pull request for review: {url}\n\nThe steps to verify it are in the pull request."
+    return f"Pull request for review: {url}\n\n{verify_block(steps)}"
+
+
+def comment_id(url):
+    found = re.search(r"issuecomment-(\d+)", url or "")
+    return found.group(1) if found else None
+
+
+def steps_review_due(store, items, item, pr=None):
+    """The item whose PR this work changed, when its steps were written (or last confirmed) before the work began."""
+    number = pr or item.get("review_of") or item.get("conflict_of")
+    if not number or verify_place(store) == "none":
+        return None
+    began = item.get("started") or item.get("created") or ""
+    for other in items:
+        told = other.get("verify") or {}
+        if told_pr(other) != str(number) or not told.get("steps"):
+            continue
+        if item.get("pr_repo") and other.get("pr_repo") and item["pr_repo"] != other["pr_repo"]:
+            continue
+        if max(told.get("at", ""), told.get("reviewed", "")) < began:
+            return other
+    return None
+
+
+def verify_verb(item):
+    return "issue-verify" if item.get("issue") else "pr-verify"
+
+
+def first_steps_owed(store, items, item, pr):
+    """wait-human --pr N: a PR that is ready for review and has no steps yet owes them now. A draft owes none, and
+    neither does a PR with no issue in a project that writes its steps on the issue only."""
+    where = verify_place(store)
+    if where not in ("issue", "pr", "both") or (where == "issue" and not item.get("issue")):
+        return
+    if any(told_pr(i) == str(pr) and (i.get("verify") or {}).get("steps") for i in items):
+        return
+    block = store.profile().get("work", {})
+    issues, prs = (block.get("issues") or {}).get("repo"), (block.get("prs") or {}).get("repo")
+    repo = item.get("pr_repo") or ((issues or prs) if item.get("issue") else (prs or issues))
+    if not repo or pr_draft(repo, pr):
+        return
+    raise Refused([f"PR #{pr} is ready for review and has no verification steps: grw.py {verify_verb(item)} {item['id']} --pr {pr} "
+                   "--verify \"<step>\" ..., one per step a person follows and what they should see, then repeat this command"])
+
+
+def review_steps(store, items, item, hold, pr=None):
+    """A PR that changed keeps true steps: the work ends only once they were replaced (issue-verify, or pr-verify for
+    a PR with no issue) or read and confirmed (--steps-hold). The refusal carries the steps, so they need no second fetch."""
+    due = steps_review_due(store, items, item, pr)
+    if not due:
+        if pr:
+            first_steps_owed(store, items, item, pr)
+        return None
+    if not (hold or "").strip():
+        raise Refused([f"PR #{due['pr']} changed and its verification steps were written before this work: read them (steps, below) against what you changed",
+                       f"a step is now wrong or one is missing: grw.py {verify_verb(due)} {due['id']} --verify \"<step>\" ... with every step, then repeat this command",
+                       "they still hold: repeat this command with --steps-hold \"<what you checked>\""], steps=due["verify"]["steps"])
+    due["verify"].update({"reviewed": stamp(), "held": hold.strip()})
+    touch(due)
+    store.event("verify-held", id=due["id"], issue=due.get("issue"), pr=str(due["pr"]), why=hold.strip())
+    return due["id"]
+
+
+def verify_pointer(item):
+    """For a close-out comment: where the person checking the work finds the steps."""
+    told = (item or {}).get("verify") or {}
+    if told.get("comment"):
+        return f"\n\nSteps to verify it: {told['comment']}"
+    return f"\n\nThe steps to verify it are in PR #{item['pr']}." if told and item.get("pr") else ""
 
 
 def greenlit_by(repo, number, label, people):
@@ -582,8 +728,10 @@ def acceptance_pass(store, items, rows=None, dry_run=False):
             made = True
         gh("issue", "edit", str(number), "-R", repo, "--add-label", label)
         if block.get("comment", True):
+            told = next((i for i in items if i.get("issue") == number and i.get("verify")), None)
             post_issue_comment(store, repo, number, f"**Ready for acceptance.** Merged: {', '.join(merged)}. No open pull request references "
-                               f"this issue. I added the `{label}` label so a person can check the work. I do not close issues.")
+                               f"this issue. I added the `{label}` label so a person can check the work. I do not close issues."
+                               + verify_pointer(told))
         report["labelled"].append(number)
         mark_accepted(store, items, repo, number, label, merged)
     return report
@@ -1061,7 +1209,8 @@ def cmd_issue_close(store, args):
     repo, number = config["repo"], item["issue"]
     if acceptance(config)["enabled"]:
         return label_for_acceptance(store, items, item, acceptance(config)["label"], repo, args.evidence)
-    url = post_issue_comment(store, repo, number, f"**Done.** PR #{item['merged_pr']} merged. {args.evidence}\n\nClosing as completed. Reopen it if anything is missing.")
+    url = post_issue_comment(store, repo, number, f"**Done.** PR #{item['merged_pr']} merged. {args.evidence}{verify_pointer(item)}\n\n"
+                             "Closing as completed. Reopen it if anything is missing.")
     gh("issue", "close", str(number), "-R", repo, "--reason", "completed")
     item.update({"state": "done", "closeout": False, "evidence": f"closed after PR #{item['merged_pr']} merged: {args.evidence}",
                  "oracle": "agent", "finished": stamp()})
@@ -1075,7 +1224,7 @@ def cmd_issue_close(store, args):
 def label_for_acceptance(store, items, item, label, repo, evidence):
     """With acceptance labels on, a person closes the issue: comment the evidence and label it instead."""
     number, merged = item["issue"], f"#{item['merged_pr']}"
-    url = post_issue_comment(store, repo, number, f"**Done.** PR {merged} merged. {evidence}\n\n"
+    url = post_issue_comment(store, repo, number, f"**Done.** PR {merged} merged. {evidence}{verify_pointer(item)}\n\n"
                              f"I added the `{label}` label so a person can check the work and close the issue.")
     create_label(repo, label)
     gh("issue", "edit", str(number), "-R", repo, "--add-label", label)
@@ -1239,6 +1388,9 @@ def cmd_issue_pr(store, args):
     items = store.items()
     item = issue_item(items, args.id)
     refuse_new_work(store, "issue-pr", item)
+    where = verify_where(config)
+    steps = verify_steps(args.verify) if where != "none" else []  # off: nothing is asked for, and steps given anyway are not written
+    refuse_banned(store, " ".join(steps), "verification steps")
     repo, number = config["repo"], item["issue"]
     hits = find_overlaps(repo, args.title, number, args.base, args.branch)
     series = ""
@@ -1259,7 +1411,8 @@ def cmd_issue_pr(store, args):
                            f"reword these to Moves #N to {gate['label']} (amend the last commit, or rebase and reword, then push the branch with --force-with-lease "
                            "before it has a PR), or squash the branch into one commit without the keyword"] + hits)
     body = (f"{link}\n\n{series}Opened by an AI agent (session `{store.sid}`) for human review. Nothing merges without a person.\n\n"
-            f"## Why this is a good idea\n{args.why}\n\n## Why it may not be\n{args.why_not}\n\n## What was checked\n{args.evidence}\n\n{MARKER}\n")
+            f"## Why this is a good idea\n{args.why}\n\n## Why it may not be\n{args.why_not}\n\n## What was checked\n{args.evidence}\n\n"
+            + (verify_block(steps) + "\n\n" if where in ("pr", "both") else "") + f"{MARKER}\n")
     refuse_banned(store, body + " " + args.title, "PR text")
     command = ["pr", "create", "-R", repo, "--head", args.branch, "--title", args.title, "--body-file", "-"]
     if args.base:
@@ -1273,8 +1426,10 @@ def cmd_issue_pr(store, args):
     url = gh(*command, stdin=body).strip()
     forget_pr_count(store)  # one slot fewer from now on
     pr = url.rstrip("/").rsplit("/", 1)[-1]
-    post_issue_comment(store, repo, number, f"Pull request for review: {url}")
+    comment = post_issue_comment(store, repo, number, verify_comment(url, steps, where))
     item.update({"state": "waiting-on-human", "pr": pr, "pr_repo": repo, "waits_for": f"review of {url}", "pr_url": url})
+    if where != "none":
+        item["verify"] = dict({"steps": steps, "where": where, "at": stamp(), "pr": pr}, **({"comment": comment} if where != "pr" else {}))
     if args.person:
         item["person"] = args.person
     item.pop("lease_until", None)
@@ -1284,7 +1439,75 @@ def cmd_issue_pr(store, args):
     if args.series:
         earlier = [(h["pr"], h["title"]) for h in hits if h.get("series") == args.series or h.get("pr")]
         sync_series(repo, args.series, sorted(earlier) + [(int(pr), args.title)])
-    return {"id": item["id"], "pr": url}
+    return {"id": item["id"], "pr": url, "verify": where}
+
+
+def cmd_issue_verify(store, args):
+    """The change moved after the PR opened (a review fix, a redo): replace the steps where they were written."""
+    config = work(store, "issues")
+    where = verify_where(config)
+    if where == "none":
+        raise Refused(['verification steps are off for this project: "work.issues.verification" is "none"'])
+    steps = verify_steps(args.verify)
+    refuse_banned(store, " ".join(steps), "verification steps")
+    items = store.items()
+    item = issue_item(items, args.id)
+    repo, number, pr = config["repo"], item["issue"], args.pr or item.get("pr")
+    if not pr:
+        raise Refused(["this issue has no pull request yet: issue-pr takes the steps with --verify"])
+    marked = ready_for_steps(repo, pr, args.ready)
+    url = item.get("pr_url") if str(item.get("pr")) == str(pr) else None
+    record, old = {"steps": steps, "where": where, "at": stamp(), "pr": str(pr)}, item.get("verify") or {}
+    if where != "pr":
+        text, known = verify_comment(url or f"https://github.com/{repo}/pull/{pr}", steps, where), comment_id(old.get("comment"))
+        if known:  # edit the comment in place, so the issue never shows two sets of steps
+            refuse_banned(store, text, "comment")
+            gh("api", "-X", "PATCH", f"repos/{repo}/issues/comments/{known}", "-F", "body=@-", stdin=agent_comment(store, text))
+            record["comment"] = old["comment"]
+        else:
+            record["comment"] = post_issue_comment(store, repo, number, text)
+    if where != "issue":
+        body = json.loads(gh("pr", "view", str(pr), "-R", repo, "--json", "body") or "{}").get("body", "")
+        gh("pr", "edit", str(pr), "-R", repo, "--body-file", "-", stdin=with_verify(body, verify_block(steps)))
+    item["verify"] = record
+    touch(item)
+    store.save_items(items)
+    store.event("verify", id=item["id"], issue=number, pr=str(pr), where=where)
+    return {"id": item["id"], "verify": where, "steps": len(steps), "comment": record.get("comment"), "pr": str(pr), "marked_ready": marked}
+
+
+NO_ISSUE_NOTE = "No issue is assigned to this pull request, so its verification steps are only here, in the description."
+
+
+def cmd_pr_verify(store, args):
+    """A PR with no issue. Its steps go in the PR body when the project writes steps there ("pr" or "both"). A project
+    that writes them on the issue only has no place for them, so nothing is written."""
+    items = store.items()
+    item = find_item(items, args.id)
+    if item.get("issue"):
+        raise Refused([f"{item['id']} is issue #{item['issue']}: grw.py issue-verify writes its steps"])
+    where = verify_where({"verification": verify_place(store)})
+    if where in ("issue", "none"):
+        why = "steps are off for this project" if where == "none" else "this project writes steps on the issue only, and this PR has no issue"
+        return {"id": item["id"], "verify": where, "written": False, "why": why}
+    steps = verify_steps(args.verify)
+    refuse_banned(store, " ".join(steps), "verification steps")
+    pr = args.pr or item.get("pr")
+    if not pr:
+        raise Refused(["say which pull request: --pr N"])
+    repo = item.get("pr_repo") or overlap_repo(store)
+    marked = ready_for_steps(repo, pr, args.ready)
+    body = json.loads(gh("pr", "view", str(pr), "-R", repo, "--json", "body") or "{}").get("body", "")
+    gh("pr", "edit", str(pr), "-R", repo, "--body-file", "-", stdin=with_verify(body, verify_block(steps)))
+    record, old = {"steps": steps, "where": where, "at": stamp(), "pr": str(pr)}, item.get("verify") or {}
+    if where == "both":  # the issue half has nowhere to go: say so on the PR, once
+        said = old.get("no_issue") if old.get("pr") == str(pr) else None
+        record["no_issue"] = said or gh("pr", "comment", str(pr), "-R", repo, "--body-file", "-", stdin=agent_comment(store, NO_ISSUE_NOTE)).strip()
+    item.update({"verify": record, "pr": str(pr), "pr_repo": repo})
+    touch(item)
+    store.save_items(items)
+    store.event("verify", id=item["id"], pr=str(pr), where=where)
+    return {"id": item["id"], "verify": where, "written": True, "steps": len(steps), "pr": str(pr), "marked_ready": marked}
 
 
 def existing_tickets(repo):
@@ -1507,10 +1730,21 @@ def add_parsers(add):
     p.add_argument("--why", required=True, help="why this PR is a good idea")
     p.add_argument("--why-not", required=True, help="why it may not be")
     p.add_argument("--evidence", required=True)
+    p.add_argument("--verify", action="append", help="one step a person follows to check the change, and what they should see; repeat per step")
     p.add_argument("--base")
     p.add_argument("--person")
     p.add_argument("--series", help="one part of a bigger change split on purpose: labels it and names the part in the body")
     p.add_argument("--not-duplicate", help="pr-overlap matched, but this is a different concept because...")
+    p = add("issue-verify", cmd_issue_verify, "replace a PR's verification steps after the change moved; edits the issue comment and PR body in place")
+    p.add_argument("id")
+    p.add_argument("--verify", action="append", help="one step and what the person should see; repeat per step")
+    p.add_argument("--pr", type=int, help="the PR, when the item does not record one")
+    p.add_argument("--ready", action="store_true", help="the PR is a draft and the work is finished: mark it ready for review, then write the steps")
+    p = add("pr-verify", cmd_pr_verify, "write or replace the verification steps of a PR that has no issue, in the PR body")
+    p.add_argument("id")
+    p.add_argument("--verify", action="append", help="one step and what the person should see; repeat per step")
+    p.add_argument("--pr", type=int, help="the PR, when the item does not record one")
+    p.add_argument("--ready", action="store_true", help="the PR is a draft and the work is finished: mark it ready for review, then write the steps")
     p = add("issue-close", cmd_issue_close, "the last agent PR merged and the issue is wholly done: comment and close it")
     p.add_argument("id")
     p.add_argument("--evidence", required=True, help="how you checked every part of the issue is done")
