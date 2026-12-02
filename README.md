@@ -46,6 +46,12 @@ When two people grind one project, each session keeps to its own items and branc
 
 Details: [references/handoff.md](skills/grindwright/references/handoff.md).
 
+## Acceptance labels: turn off GitHub's auto-close
+
+With `work.issues.acceptance` on, a merged PR labels its issue `ready for acceptance` and a person closes it after checking the work. `issue-pr` still links every PR to its issue, so it is listed in the issue's Development section. GitHub treats every such link as a closing reference, whatever the PR text says, and by default closes the issue when the PR merges. So in each repository that uses acceptance labels, open Settings > General > Issues and turn off **Auto-close issues with merged linked pull requests**. No API reads or changes that setting, so grindwright cannot do it for you.
+
+GitHub's docs describe the setting for linked PRs only and do not say it stops a closing keyword (closes, fixes, resolves) in a commit message, which closes the issue when the commit reaches the default branch. So `issue-pr` still refuses a branch whose commits carry one. Details: [work-sources.md](skills/grindwright/references/work-sources.md).
+
 ## Works with
 
 grindwright picks the work. The real making happens in other plugins, and the more of them are installed, the more lanes it can run without you.

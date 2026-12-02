@@ -495,6 +495,8 @@ def closeout_due(repo, number, pr, open_prs):
 
 ACCEPTANCE = {"enabled": False, "label": "ready for acceptance", "comment": True}
 PR_RANK = {"closed": 0, "merged": 1, "open": 2}
+LINK_MUTATION = ("mutation($issue: ID!, $prs: [ID!]!) { addCloseIssueReferences(input: {issueId: $issue, pullRequestIds: $prs}) "
+                 "{ clientMutationId } }")
 
 
 def acceptance(config):
@@ -502,6 +504,20 @@ def acceptance(config):
     block = dict(ACCEPTANCE)
     block.update((config or {}).get("acceptance") or {})
     return block
+
+
+def link_development(repo, number, pr):
+    """List the PR in the issue's Development section by hand, with no keyword in the PR body.
+    GitHub treats the link as a closing reference: merging closes the issue unless the repository's
+    "Auto-close issues with merged linked pull requests" setting is off, and no API reads that setting.
+    The PR is open by now, so a failure is reported, not raised."""
+    try:
+        issue_id = json.loads(gh("issue", "view", str(number), "-R", repo, "--json", "id"))["id"]
+        pr_id = json.loads(gh("pr", "view", str(pr), "-R", repo, "--json", "id"))["id"]
+        gh("api", "graphql", "-f", f"query={LINK_MUTATION}", "-f", f"issue={issue_id}", "-f", f"prs[]={pr_id}")
+    except (Refused, ValueError, KeyError) as error:
+        return f"not linked: {error}"
+    return "linked"
 
 
 def names_issue(pr, number):
@@ -1243,6 +1259,9 @@ def cmd_issue_pr(store, args):
     url = gh(*command, stdin=body).strip()
     pr = url.rstrip("/").rsplit("/", 1)[-1]
     comment = post_issue_comment(store, repo, number, verify_comment(url, steps, where))
+    # A PR for a tracked issue is always listed in its Development section. `Closes #N` does that only for a PR into the default branch.
+    keyword_links = not gate["enabled"] and (not args.base or args.base == default_branch(repo))
+    development = None if keyword_links else link_development(repo, number, pr)
     item.update({"state": "waiting-on-human", "pr": pr, "pr_repo": repo, "waits_for": f"review of {url}", "pr_url": url})
     if where != "none":
         item["verify"] = dict({"steps": steps, "where": where, "at": stamp(), "pr": pr}, **({"comment": comment} if where != "pr" else {}))
@@ -1255,7 +1274,7 @@ def cmd_issue_pr(store, args):
     if args.series:
         earlier = [(h["pr"], h["title"]) for h in hits if h.get("series") == args.series or h.get("pr")]
         sync_series(repo, args.series, sorted(earlier) + [(int(pr), args.title)])
-    return {"id": item["id"], "pr": url, "verify": where}
+    return dict({"id": item["id"], "pr": url, "verify": where}, **({"development": development} if development else {}))
 
 
 def cmd_issue_verify(store, args):
