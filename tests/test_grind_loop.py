@@ -112,6 +112,18 @@ with open({str(self.state / 'events.jsonl')!r}, 'a') as f:
         code, result = self.go(self.fake(body), "--limit-wait", "0", "--max-waits", "1")
         self.assertEqual((code, result["stopped"]), (2, "usage-limit"))
 
+    def test_a_limit_reported_with_exit_0_is_still_a_limit(self):
+        body = """print('{"type":"result","subtype":"success","is_error":true,"result":"API Error: Rate limit reached"}')"""
+        code, result = self.go(self.fake(body), "--limit-wait", "0", "--max-waits", "1")
+        self.assertEqual((code, result["stopped"], result["sessions"]), (2, "usage-limit", 0))
+
+    def test_exit_0_that_only_mentions_a_limit_is_a_normal_pass(self):
+        body = """print('{"type":"result","subtype":"success","is_error":false,"result":"Fixed the rate limit bug"}')"""
+        _, result = self.go(self.fake(body), "--limit-wait", "0", "--max-waits", "1")
+        self.assertNotEqual(result["stopped"], "usage-limit")
+        self.assertTrue(grind_loop.said_error('[{"type":"system"},{"type":"result","is_error":true}]'))
+        self.assertFalse(grind_loop.said_error("not json"))
+
     def test_lost_plugin_is_caught(self):
         _, result = self.go(self.fake("print('no such thing')"), "--require-text", "grindwright")
         self.assertEqual(result["stopped"], "plugin-missing")

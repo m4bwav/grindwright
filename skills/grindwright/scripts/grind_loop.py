@@ -27,6 +27,17 @@ LIMIT = re.compile(r"usage limit|rate limit|limit reached|hit your limit|overloa
 DEFAULT_COMMAND = ["claude", "-p", "--permission-mode", "auto", "--output-format", "json"]
 
 
+def said_error(stdout):
+    """The JSON result says is_error. `claude -p` has been reported to exit 0 that way on a rate limit."""
+    try:
+        result = json.loads(stdout or "")
+    except ValueError:
+        return False
+    if isinstance(result, list):
+        result = next((r for r in reversed(result) if isinstance(r, dict) and "is_error" in r), None)
+    return isinstance(result, dict) and result.get("is_error") is True
+
+
 MODE_ENV = "GRINDWRIGHT_NO_NEW_WORK"  # one-shot "no new work" for this run; grw.py reads it
 PROGRESS = ("done", "asked", "detached", "resolved", "redo", "drafted")
 
@@ -209,7 +220,7 @@ def drive(args, sleep, clock):
         if args.log:
             with open(args.log, "a", encoding="utf-8") as log:
                 print(f"=== pass {sessions + 1}, exit {done.returncode}", output, sep=chr(10), file=log)
-        if done.returncode != 0 and LIMIT.search(output):
+        if (done.returncode != 0 or said_error(done.stdout)) and LIMIT.search(output):
             waits += 1
             if waits > args.max_waits or clock() + args.limit_wait >= deadline:
                 return {"ok": False, "stopped": "usage-limit", "sessions": sessions}
