@@ -55,7 +55,8 @@ browser screenshot for web pages, the contact sheet the batch cycle made. Commit
 branch and link them (private repositories: the `blob/...?raw=true` form above). `grw.py done` and `hold` refuse an
 item on a visible lane without `--shots <files>` or `--no-shots "<why>"`; the run report shows them per item. A lane
 sets `"visible": true|false` in the profile to override its kind. Each shot file (relative to the repo; URLs are not
-checked) must exist and be newer than the item's claim, so an old picture or a typo cannot pass as new evidence;
+checked) must exist and be newer than the first claim of this round of work (a handoff or a new session claiming it
+again does not age the shots; `redo` starts a new round), so an old picture or a typo cannot pass as new evidence;
 `--allow-stale "<why>"` keeps them and records the reason.
 
 Art lane: before generating or buying an asset, search the packs the project already owns with [AssetCat](https://github.com/digitalhobbit/assetcat) (MIT, local; `assetcat search --meaning "wooden door" --json`): 17 of 25 right hits in the top 5 on 16 px tiles, weak on characters, so look at the top 10.

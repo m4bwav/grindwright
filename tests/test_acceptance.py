@@ -32,6 +32,21 @@ class AcceptanceGh(FakeGh):
             return self.timeline.get(int(path.split("/issues/")[1].split("/")[0]), [])
         return super().api(*argv)
 
+    graphql_fails = False
+
+    def run(self, *argv, stdin=None):
+        if argv[:2] in (("issue", "view"), ("pr", "view")) and "id" in argv:
+            self.calls.append(argv)
+            self.stdin.append(stdin)
+            return json.dumps({"id": f"{argv[0]}-node-{argv[2]}"})
+        if argv[:2] == ("api", "graphql") and self.graphql_fails:
+            self.calls.append(argv)
+            raise grw_work.Refused(["gh api failed: Resource not accessible by integration"])
+        return super().run(*argv, stdin=stdin)
+
+    def links(self):
+        return [c for c in self.calls if c[:2] == ("api", "graphql")]
+
     def edits(self):
         return [c for c in self.calls if c[:2] == ("issue", "edit")]
 
@@ -242,10 +257,52 @@ class Acceptance(Base):
         self.run_grw("issue-sync")
         item = next(i["id"] for i in grw.Store(self.state).items() if i.get("issue") == 1)
         self.run_grw("issue-accept", item)
-        self.run_grw("issue-pr", item, "--branch", "b", "--title", "Fix crash", "--why", "g", "--why-not", "r", "--evidence", "t")
+        self.run_grw("issue-pr", item, "--branch", "b", "--title", "Fix crash", "--why", "g", "--why-not", "r", "--evidence", "t", "--verify", "Load the old save: the map opens")
         body = next(s for c, s in zip(self.fake.calls, self.fake.stdin) if c[:2] == ("pr", "create"))
         self.assertTrue(body.startswith("Moves #1 to ready for acceptance"), body[:40])
         self.assertNotIn("Closes #1", body)
+
+    def open_linked_pr(self, *flags, enabled=True):
+        self.set_acceptance(enabled=enabled)
+        self.fake.issues = [issue(1, "Crash", ("bug",))]
+        self.run_grw("issue-sync")
+        item = next(i["id"] for i in grw.Store(self.state).items() if i.get("issue") == 1)
+        self.run_grw("issue-accept", item)
+        return self.run_grw("issue-pr", item, "--branch", "b", "--title", "Fix crash", "--why", "g", "--why-not", "r", "--evidence", "t",
+                            "--verify", "Load the old save: the map opens", *flags)
+
+    def test_with_acceptance_the_pr_is_listed_in_the_issue_development_section(self):
+        code, out = self.open_linked_pr()
+        self.assertEqual((code, out["development"]), (0, "linked"), out)
+        (call,) = self.fake.links()
+        self.assertIn("addCloseIssueReferences", " ".join(call))
+        self.assertIn("issue=issue-node-1", call)
+        self.assertIn("prs[]=pr-node-9", call)
+        body = next(s for c, s in zip(self.fake.calls, self.fake.stdin) if c[:2] == ("pr", "create"))
+        self.assertNotIn("Closes #1", body)
+
+    def test_without_acceptance_the_closing_keyword_links_a_pr_into_the_default_branch(self):
+        code, out = self.open_linked_pr(enabled=False)
+        self.assertEqual(code, 0, out)
+        self.assertNotIn("development", out)
+        self.assertFalse(self.fake.links())
+        body = next(s for c, s in zip(self.fake.calls, self.fake.stdin) if c[:2] == ("pr", "create"))
+        self.assertTrue(body.startswith("Closes #1"), body[:40])
+
+    def test_without_acceptance_a_pr_into_another_branch_is_linked_by_hand(self):
+        code, out = self.open_linked_pr("--base", "release", enabled=False)
+        self.assertEqual((code, out["development"]), (0, "linked"), out)
+        self.assertEqual(len(self.fake.links()), 1)
+
+    def test_a_failed_link_still_opens_the_pr_and_says_why(self):
+        self.fake.graphql_fails = True
+        code, out = self.open_linked_pr()
+        self.assertEqual(code, 0, out)
+        self.assertTrue(out["pr"].endswith("/pull/9"))
+        self.assertIn("not linked", out["development"])
+        self.assertIn("Resource not accessible", out["development"])
+        item = next(i for i in grw.Store(self.state).items() if i.get("issue") == 1)
+        self.assertEqual((item["state"], item["pr"]), ("waiting-on-human", "9"))
 
     def git(self, *argv):
         import subprocess
@@ -260,7 +317,7 @@ class Acceptance(Base):
         self.run_grw("issue-sync")
         item = next(i["id"] for i in grw.Store(self.state).items() if i.get("issue") == 1)
         self.run_grw("issue-accept", item)
-        argv = ("issue-pr", item, "--branch", "b", "--title", "Fix crash", "--why", "g", "--why-not", "r", "--evidence", "t")
+        argv = ("issue-pr", item, "--branch", "b", "--title", "Fix crash", "--why", "g", "--why-not", "r", "--evidence", "t", "--verify", "Load the old save: the map opens")
         code, out = self.run_grw(*argv)
         self.assertEqual(code, 2, out)
         self.assertIn("Fixes #1", " ".join(out["refused"]))
@@ -273,7 +330,7 @@ class Acceptance(Base):
         item = self.run_grw("issue-sync")[1]["new"][0]
         self.run_grw("issue-accept", item)
         self.run_grw("claim", item)
-        self.run_grw("issue-pr", item, "--branch", "b", "--title", "Fix crash", "--why", "g", "--why-not", "r", "--evidence", "t")
+        self.run_grw("issue-pr", item, "--branch", "b", "--title", "Fix crash", "--why", "g", "--why-not", "r", "--evidence", "t", "--verify", "Load the old save: the map opens")
         self.fake.pulls[9] = {"merged_at": "2026-01-02T00:00:00Z"}
         self.assertEqual(self.run_grw("issue-sync")[1]["closeout"], [item])
         code, out = self.run_grw("issue-close", item, "--evidence", "all three steps play")
@@ -286,7 +343,7 @@ class Acceptance(Base):
         item = self.run_grw("issue-sync")[1]["new"][0]
         self.run_grw("issue-accept", item)
         self.run_grw("claim", item)
-        self.run_grw("issue-pr", item, "--branch", "b", "--title", "Fix crash", "--why", "g", "--why-not", "r", "--evidence", "t")
+        self.run_grw("issue-pr", item, "--branch", "b", "--title", "Fix crash", "--why", "g", "--why-not", "r", "--evidence", "t", "--verify", "Load the old save: the map opens")
         self.fake.pulls[9] = {"merged_at": "2026-01-02T00:00:00Z"}
         self.fake.issues = [issue(1, "Crash", ("bug", "ready for acceptance"))]
         report = self.run_grw("issue-sync")[1]

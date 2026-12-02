@@ -10,6 +10,7 @@ import os
 import re
 import shutil
 import subprocess
+import time
 from pathlib import Path
 
 MARKER = "<!-- grindwright -->"
@@ -33,6 +34,14 @@ class Refused(Exception):
         self.extra = extra
 
 
+class GhDown(Refused):
+    """GitHub gave no usable answer (a timeout, gh failing to start, an error page where data was due). It is a refusal,
+    so one outage skips a lane instead of crashing the command. It is never proof that something is missing."""
+
+
+GH_TIMEOUT = 90
+
+
 def stamp():
     return dt.datetime.now().isoformat(timespec="seconds")
 
@@ -53,14 +62,46 @@ def gh(*argv, stdin=None):
     binary = shutil.which("gh")
     if not binary:
         raise Refused(["gh is not installed or not on PATH"])
-    done = subprocess.run([binary, *argv], input=stdin, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=90)
+    try:
+        done = subprocess.run([binary, *argv], input=stdin, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=GH_TIMEOUT)
+    except subprocess.TimeoutExpired:
+        raise GhDown([f"gh {argv[0]} gave no answer in {GH_TIMEOUT} s: GitHub or the network is slow; the next sync tries again"])
+    except OSError as failed:
+        raise GhDown([f"gh {argv[0]} could not run: {failed}"])
     if done.returncode != 0:
         raise Refused(["gh " + argv[0] + " failed: " + (done.stderr or done.stdout).strip()[:300]])
     return done.stdout
 
 
 def gh_json(*argv):
-    return json.loads(gh("api", *argv) or "[]")
+    text = gh("api", *argv)
+    try:
+        return json.loads(text or "[]")
+    except ValueError:  # an error page or a cut-off answer, not data
+        raise GhDown([f"gh api {str(argv[0])[:80]} answered something that is not JSON: {text.strip()[:120]!r}"])
+
+
+def once(store, key, fetch):
+    """One fetch per command run. A sync asks for the open PR list and the login from several places; the first answer
+    serves them all. The memo lives on the store, so it ends with the command."""
+    memo = store.__dict__.setdefault("_memo", {})
+    if key not in memo:
+        memo[key] = fetch()
+    return memo[key]
+
+
+def open_pulls(store, repo):
+    """Every open PR of the repository, all pages, fetched once per run."""
+    return once(store, ("open_pulls", repo), lambda: gh_pages(f"repos/{repo}/pulls?state=open&per_page=100"))
+
+
+def agent_login(store):
+    return once(store, "login", lambda: json.loads(gh("api", "user"))["login"])
+
+
+def pull_detail(store, repo, number):
+    """One PR's detail (merged_at, mergeable, base, merge commit), fetched once per run."""
+    return once(store, ("pull", repo, int(number)), lambda: gh_json(f"repos/{repo}/pulls/{number}"))
 
 
 def gh_pages(path, pages=50):
@@ -209,10 +250,156 @@ def refuse_banned(store, text, where):
         raise Refused([f"banned words in the {where}: " + ", ".join(bans)])
 
 
+def agent_comment(store, text):
+    return f"{agent_line(store)}\n\n{text}\n\n{MARKER}\n"
+
+
 def post_issue_comment(store, repo, number, text):
     refuse_banned(store, text, "comment")
-    body = f"{agent_line(store)}\n\n{text}\n\n{MARKER}\n"
-    return gh("issue", "comment", str(number), "-R", repo, "--body-file", "-", stdin=body).strip()
+    return gh("issue", "comment", str(number), "-R", repo, "--body-file", "-", stdin=agent_comment(store, text)).strip()
+
+
+# --- Verification steps: what a person does to check the change, written where the project reads -------------
+
+VERIFY_WHERE = ("issue", "pr", "both", "none")
+VERIFY_START, VERIFY_END = "<!-- grw-verify -->", "<!-- /grw-verify -->"
+VERIFY_EMPTY = re.compile(r"(?i)^\W*(?:todo|tbd|n/?a|none|nothing|placeholder|see (?:the )?(?:pr|above|description))?\W*$")
+
+
+def verify_where(config):
+    """Where the steps go: the issue (the default), the PR, or both. "none": the project wants no steps."""
+    where = (config or {}).get("verification", "issue")
+    if where not in VERIFY_WHERE:
+        raise Refused([f'"work.issues.verification" is {where!r}: use "issue", "pr", "both" or "none"'])
+    return where
+
+
+def verify_place(store):
+    """The setting as written: work.issues.verification, or work.prs.verification in a project with no issue tracker."""
+    block = store.profile().get("work", {})
+    return (block.get("issues") or block.get("prs") or {}).get("verification", "issue")
+
+
+def pr_draft(repo, pr):
+    return bool(json.loads(gh("pr", "view", str(pr), "-R", repo, "--json", "isDraft") or "{}").get("isDraft"))
+
+
+def ready_for_steps(repo, pr, ready):
+    """Steps are written when a person is asked to look, so never on a draft. --ready marks the PR ready first."""
+    if not pr_draft(repo, pr):
+        return False
+    if not ready:
+        raise Refused([f"PR #{pr} is a draft: verification steps are written when it is ready for review",
+                       "the work is finished: repeat this command with --ready, which marks the PR ready and writes them",
+                       "not finished: keep working, no steps are owed while it is a draft"])
+    gh("pr", "ready", str(pr), "-R", repo)
+    return True
+
+
+def told_pr(item):
+    """The PR an item's steps were written for."""
+    return str((item.get("verify") or {}).get("pr") or item.get("pr") or "")
+
+
+def verify_steps(raw):
+    """One step per --verify, with any numbering or bullet taken off. No real step, no PR."""
+    steps = [re.sub(r"^\s*(?:\d+[.)]|[-*])\s+", "", s).strip() for s in raw or []]
+    if not steps or any(VERIFY_EMPTY.match(s) for s in steps):
+        raise Refused(["give the steps a person follows to check this change, one --verify each: what to do (open, run, click) "
+                       "and what they should see. A placeholder is not a step"])
+    return steps
+
+
+def verify_block(steps):
+    rows = [f"{n}. " + step.replace("\n", "\n   ") for n, step in enumerate(steps, 1)]
+    return f"{VERIFY_START}\n## How to verify\n\n" + "\n".join(rows) + f"\n{VERIFY_END}"
+
+
+def with_verify(body, block):
+    """A PR body with its steps replaced in place, or added above the agent marker."""
+    body = body or ""
+    if VERIFY_START in body and VERIFY_END in body:
+        return re.sub(re.escape(VERIFY_START) + r".*?" + re.escape(VERIFY_END), lambda _: block, body, count=1, flags=re.S)
+    head, marker, tail = body.rpartition(MARKER)
+    return f"{head.rstrip()}\n\n{block}\n\n{marker}{tail}" if marker else f"{body.rstrip()}\n\n{block}\n"
+
+
+def verify_comment(url, steps, where):
+    """The issue comment that links the PR. It carries the steps unless they go to the PR only, or are off."""
+    if where == "none":
+        return f"Pull request for review: {url}"
+    if where == "pr":
+        return f"Pull request for review: {url}\n\nThe steps to verify it are in the pull request."
+    return f"Pull request for review: {url}\n\n{verify_block(steps)}"
+
+
+def comment_id(url):
+    found = re.search(r"issuecomment-(\d+)", url or "")
+    return found.group(1) if found else None
+
+
+def steps_review_due(store, items, item, pr=None):
+    """The item whose PR this work changed, when its steps were written (or last confirmed) before the work began."""
+    number = pr or item.get("review_of") or item.get("conflict_of")
+    if not number or verify_place(store) == "none":
+        return None
+    began = item.get("started") or item.get("created") or ""
+    for other in items:
+        told = other.get("verify") or {}
+        if told_pr(other) != str(number) or not told.get("steps"):
+            continue
+        if item.get("pr_repo") and other.get("pr_repo") and item["pr_repo"] != other["pr_repo"]:
+            continue
+        if max(told.get("at", ""), told.get("reviewed", "")) < began:
+            return other
+    return None
+
+
+def verify_verb(item):
+    return "issue-verify" if item.get("issue") else "pr-verify"
+
+
+def first_steps_owed(store, items, item, pr):
+    """wait-human --pr N: a PR that is ready for review and has no steps yet owes them now. A draft owes none, and
+    neither does a PR with no issue in a project that writes its steps on the issue only."""
+    where = verify_place(store)
+    if where not in ("issue", "pr", "both") or (where == "issue" and not item.get("issue")):
+        return
+    if any(told_pr(i) == str(pr) and (i.get("verify") or {}).get("steps") for i in items):
+        return
+    block = store.profile().get("work", {})
+    issues, prs = (block.get("issues") or {}).get("repo"), (block.get("prs") or {}).get("repo")
+    repo = item.get("pr_repo") or ((issues or prs) if item.get("issue") else (prs or issues))
+    if not repo or pr_draft(repo, pr):
+        return
+    raise Refused([f"PR #{pr} is ready for review and has no verification steps: grw.py {verify_verb(item)} {item['id']} --pr {pr} "
+                   "--verify \"<step>\" ..., one per step a person follows and what they should see, then repeat this command"])
+
+
+def review_steps(store, items, item, hold, pr=None):
+    """A PR that changed keeps true steps: the work ends only once they were replaced (issue-verify, or pr-verify for
+    a PR with no issue) or read and confirmed (--steps-hold). The refusal carries the steps, so they need no second fetch."""
+    due = steps_review_due(store, items, item, pr)
+    if not due:
+        if pr:
+            first_steps_owed(store, items, item, pr)
+        return None
+    if not (hold or "").strip():
+        raise Refused([f"PR #{due['pr']} changed and its verification steps were written before this work: read them (steps, below) against what you changed",
+                       f"a step is now wrong or one is missing: grw.py {verify_verb(due)} {due['id']} --verify \"<step>\" ... with every step, then repeat this command",
+                       "they still hold: repeat this command with --steps-hold \"<what you checked>\""], steps=due["verify"]["steps"])
+    due["verify"].update({"reviewed": stamp(), "held": hold.strip()})
+    touch(due)
+    store.event("verify-held", id=due["id"], issue=due.get("issue"), pr=str(due["pr"]), why=hold.strip())
+    return due["id"]
+
+
+def verify_pointer(item):
+    """For a close-out comment: where the person checking the work finds the steps."""
+    told = (item or {}).get("verify") or {}
+    if told.get("comment"):
+        return f"\n\nSteps to verify it: {told['comment']}"
+    return f"\n\nThe steps to verify it are in PR #{item['pr']}." if told and item.get("pr") else ""
 
 
 def greenlit_by(repo, number, label, people):
@@ -231,7 +418,6 @@ def issue_sync(store, items):
     repo = config["repo"]
     report = {"new": [], "reopened": [], "closed": [], "greenlit": [], "closeout": [], "held": [], "released": []}
     rows = [r for r in gh_pages(f"repos/{repo}/issues?state=open&per_page=100") if "pull_request" not in r]
-    open_prs = None
     live = {r["number"]: r for r in rows}
     known = {i["issue"]: i for i in items if i.get("issue")}
     skip = {s.lower() for s in config.get("skip_labels", SKIP_LABELS)}
@@ -261,9 +447,19 @@ def issue_sync(store, items):
         if item["state"] in ("done", "dropped") or item.get("issue_repo", repo) != repo:
             continue
         row = live.get(number)
-        if row is None:
+        if row is None:  # the issue is closed
+            evidence = None
             if item["state"] != "running" and not item.get("pr"):
-                item.update({"state": "done", "evidence": "issue closed on GitHub", "oracle": "human", "finished": stamp()})
+                evidence = "issue closed on GitHub"
+            elif item["state"] == "waiting-on-human" and item.get("pr"):
+                fate = pr_fate(store, item.get("pr_repo") or repo, item["pr"])  # an open PR keeps the item waiting on it
+                if fate == "closed":
+                    evidence = f"issue closed on GitHub; PR {item['pr']} closed without merging"
+                elif fate != "open":
+                    evidence = f"PR {item['pr']} merged and the issue is closed"
+            if evidence:
+                item.update({"state": "done", "evidence": evidence, "oracle": "human", "finished": stamp()})
+                item.pop("lease_until", None)
                 touch(item)
                 report["closed"].append(item["id"])
             continue
@@ -289,14 +485,28 @@ def issue_sync(store, items):
             touch(item)
             report["released"].append(item["id"])
         if item.get("pr") and item["state"] == "waiting-on-human" and not item.get("closeout") and str(item.get("closeout_asked")) != str(item["pr"]):
-            if open_prs is None:
-                open_prs = gh_json(f"repos/{repo}/pulls?state=open&per_page=100")
-            if closeout_due(repo, number, item["pr"], open_prs):
+            # Issue sync owns the PR of an issue's item: sync's general PR check would finish the item on the merge
+            # and the close-out below would never be offered.
+            fate = pr_fate(store, item.get("pr_repo") or repo, item["pr"])
+            if fate == "merged" and not names_open(open_pulls(store, repo), number):
                 item.update({"state": "ready", "triaged": True, "closeout": True, "merged_pr": item["pr"], "replied": False})
                 item.pop("waits_for", None)
                 touch(item)
                 report["closeout"].append(item["id"])
                 continue
+            if fate == "closed":  # closed without merging: back to work, with the reason still to be read
+                item["state"] = "ready"
+                item.setdefault("checkpoints", []).append({"ts": stamp(), "note": f"PR {item['pr']} closed without merging: read why"})
+                item.pop("waits_for", None)
+                touch(item)
+                report.setdefault("pr_closed", []).append(item["id"])
+                continue
+            if fate == "elsewhere":  # merged, but not into the default branch: nothing is finished yet
+                waits = f"PR {item['pr']} merged into another branch and is not on the default branch yet"
+                if item.get("waits_for") != waits:
+                    item["waits_for"] = waits
+                    touch(item)
+                report.setdefault("not_on_default", []).append({"id": item["id"], "pr": str(item["pr"])})
         tier = issue_priority([l["name"] for l in row.get("labels", [])], config)
         if item.get("priority") != tier and not item.get("priority_pinned"):
             item["priority"] = tier
@@ -339,16 +549,30 @@ def issue_sync(store, items):
     return report
 
 
-def closeout_due(repo, number, pr, open_prs):
-    """The agent's last PR for the issue merged and no open PR still names the issue: time to close it or ask what is left."""
-    if not gh_json(f"repos/{repo}/pulls/{pr}").get("merged_at"):
-        return False
+def names_open(open_prs, number):
+    """An open PR still names the issue (#N in its title or body): the work on it is not over."""
     ref = re.compile(rf"#{number}\b")
-    return not any(ref.search((p.get("title") or "") + " " + (p.get("body") or "")) for p in open_prs)
+    return any(ref.search((p.get("title") or "") + " " + (p.get("body") or "")) for p in open_prs)
+
+
+def pr_fate(store, repo, number):
+    """What became of a PR: "open", "merged" (on the default branch), "elsewhere" (merged into a branch that has not
+    reached the default one, so nothing is finished) or "closed" (without merging). Unknown reads as open: wait."""
+    data = pull_detail(store, repo, number)
+    if not isinstance(data, dict):
+        return "open"
+    if data.get("merged_at"):
+        if not (data.get("base") or {}).get("ref"):
+            return "merged"
+        default = once(store, ("default", repo), lambda: default_branch(repo))
+        return "merged" if landed(repo, data, default) else "elsewhere"
+    return "closed" if data.get("state") == "closed" else "open"
 
 
 ACCEPTANCE = {"enabled": False, "label": "ready for acceptance", "comment": True}
 PR_RANK = {"closed": 0, "merged": 1, "open": 2}
+LINK_MUTATION = ("mutation($issue: ID!, $prs: [ID!]!) { addCloseIssueReferences(input: {issueId: $issue, pullRequestIds: $prs}) "
+                 "{ clientMutationId } }")
 
 
 def acceptance(config):
@@ -356,6 +580,20 @@ def acceptance(config):
     block = dict(ACCEPTANCE)
     block.update((config or {}).get("acceptance") or {})
     return block
+
+
+def link_development(repo, number, pr):
+    """List the PR in the issue's Development section by hand, with no keyword in the PR body.
+    GitHub treats the link as a closing reference: merging closes the issue unless the repository's
+    "Auto-close issues with merged linked pull requests" setting is off, and no API reads that setting.
+    The PR is open by now, so a failure is reported, not raised."""
+    try:
+        issue_id = json.loads(gh("issue", "view", str(number), "-R", repo, "--json", "id"))["id"]
+        pr_id = json.loads(gh("pr", "view", str(pr), "-R", repo, "--json", "id"))["id"]
+        gh("api", "graphql", "-f", f"query={LINK_MUTATION}", "-f", f"issue={issue_id}", "-f", f"prs[]={pr_id}")
+    except (Refused, ValueError, KeyError) as error:
+        return f"not linked: {error}"
+    return "linked"
 
 
 def names_issue(pr, number):
@@ -469,9 +707,15 @@ def acceptance_pass(store, items, rows=None, dry_run=False):
     passed.add(label.lower())
     eligible = [r["number"] for r in rows if not passed & {l["name"].lower() for l in r.get("labels", [])}]
     report = {"label": label, "dry_run": dry_run, "ready": [], "open_pr": [], "not_on_default": [], "labelled": []}
+    # An issue whose item is up for close-out is compared with what merged first: issue-close then labels it with that
+    # evidence, or issue-finalize asks about what is left. Labelling here as well would comment twice.
+    first = {i["issue"] for i in items if i.get("closeout") and i.get("issue") and i["state"] not in ("done", "dropped")}
+    if first & set(eligible):
+        report["closeout_first"] = sorted(first & set(eligible))
+        eligible = [n for n in eligible if n not in first]
     if not eligible:
         return report
-    open_prs = gh_pages(f"repos/{repo}/pulls?state=open&per_page=100")
+    open_prs = open_pulls(store, repo)
     closed_prs = gh_pages(f"repos/{repo}/pulls?state=closed&sort=updated&direction=desc&per_page=100")
     known = {p["number"]: p for p in closed_prs}
     default = None
@@ -500,8 +744,10 @@ def acceptance_pass(store, items, rows=None, dry_run=False):
             made = True
         gh("issue", "edit", str(number), "-R", repo, "--add-label", label)
         if block.get("comment", True):
+            told = next((i for i in items if i.get("issue") == number and i.get("verify")), None)
             post_issue_comment(store, repo, number, f"**Ready for acceptance.** Merged: {', '.join(merged)}. No open pull request references "
-                               f"this issue. I added the `{label}` label so a person can check the work. I do not close issues.")
+                               f"this issue. I added the `{label}` label so a person can check the work. I do not close issues."
+                               + verify_pointer(told))
         report["labelled"].append(number)
         mark_accepted(store, items, repo, number, label, merged)
     return report
@@ -521,8 +767,11 @@ def cmd_issue_acceptance(store, args):
 PR_TRUST = ("OWNER",)
 
 
-def pr_comments(repo, number):
-    """Conversation comments, inline review comments and review bodies of one PR, oldest first."""
+def pr_comments(repo, number, store=None):
+    """Conversation comments, inline review comments and review bodies of one PR, oldest first. With a store, one read
+    per run: the review check and the image check share it."""
+    if store is not None:
+        return once(store, ("comments", repo, int(number)), lambda: pr_comments(repo, number))
     rows = []
     for c in gh_json(f"repos/{repo}/issues/{number}/comments?per_page=100"):
         rows.append({"id": f"c{c['id']}", "who": c["user"]["login"], "assoc": c.get("author_association"), "at": c["created_at"],
@@ -538,7 +787,7 @@ def pr_comments(repo, number):
     return sorted(rows, key=lambda r: r["at"])
 
 
-def pr_sync(store, items):
+def pr_sync(store, items, full=False):
     """Owner comments on the agent's open PRs become ready items: address them on the PR branch, or in a new PR if it closed."""
     work_block = store.profile().get("work", {})
     config = work_block.get("prs") or ({"repo": work_block["issues"]["repo"]} if work_block.get("issues") else None)
@@ -546,18 +795,33 @@ def pr_sync(store, items):
         return None
     repo = config["repo"]
     trust = tuple(config.get("trust", PR_TRUST))
-    authors = set(config.get("authors") or [json.loads(gh("api", "user"))["login"]])
+    authors = set(config.get("authors") or [agent_login(store)])
     report = {"new": [], "updated": []}
-    open_prs = [p for p in gh_json(f"repos/{repo}/pulls?state=open&per_page=100") if p["user"]["login"] in authors]
+    open_prs = [p for p in open_pulls(store, repo) if p["user"]["login"] in authors]
+    open_pr_count(store, repo, config.get("authors"), fresh=True)  # next reads the slot count from this, not from GitHub
     by_pr = {i["review_of"]: i for i in items if i.get("review_of") and i["state"] not in ("done", "dropped")}
     seen = {c for i in items for c in i.get("pr_seen", [])}
-    report["conflicts"] = pr_conflicts(store, items, config, work_block, repo, open_prs)
+    # A PR that has not moved since the last sync is not read again (references/work-sources.md, "What a sync reads").
+    watch = {} if full else pr_watch(store)
+    old = watch.get(repo) or {}
+    talk = [p for p in open_prs if pr_moved(p, old.get(str(p["number"])))]
+    keys = {p["number"]: merge_key(store, repo, p) for p in open_prs}
+    merge = [p for p in open_prs if not keys[p["number"]] or (old.get(str(p["number"])) or {}).get("merge") != keys[p["number"]]]
+    report["read"] = {"open": len(open_prs), "comments": len(talk), "mergeable": len(merge)}
+    report["conflicts"] = pr_conflicts(store, items, config, work_block, repo, merge)
     if config.get("images", True):
-        report["images"] = pr_image_items(store, items, config, work_block, repo, open_prs, authors)
+        report["images"] = pr_image_items(store, items, config, work_block, repo, talk, authors)
+    new, read_at = {}, stamp()
     for pr in open_prs:
+        entry = dict(old.get(str(pr["number"])) or {})
+        if pr in merge and keys[pr["number"]] and pull_detail(store, repo, pr["number"]).get("mergeable") is not None:
+            entry["merge"] = keys[pr["number"]]  # None: GitHub is still computing, so the next sync asks again
+        new[str(pr["number"])] = entry
+    for pr in talk:
         number = pr["number"]
-        fresh = [c for c in pr_comments(repo, number)
+        fresh = [c for c in pr_comments(repo, number, store)
                  if c["id"] not in seen and c["assoc"] in trust and MARKER not in c["body"]]
+        new[str(number)].update({"updated": pr.get("updated_at"), "read": read_at})
         if not fresh:
             continue
         ids = [c["id"] for c in fresh]
@@ -573,7 +837,85 @@ def pr_sync(store, items):
                         source=fresh[0]["url"], review_of=number, pr_repo=repo, pr_branch=pr["head"]["ref"], pr_seen=ids,
                         value=config.get("value", 4), human_min=0, cost="S", triaged=True, untrusted=False)
         report["new"].append(item["id"])
+    watch[repo] = new  # only PRs still open are kept
+    save_pr_watch(store, watch)
     return report
+
+
+# What a sync last read of each open agent PR, so an unchanged one costs no calls: its updated_at when its comments
+# were read, and the head and base-tip commits its mergeability was answered for.
+WATCH_FILE = "pr_watch.json"
+PR_RECHECK_HOURS = 24  # a PR is read again this often even when GitHub reports no change: a second net under updated_at
+
+
+def pr_watch(store):
+    try:
+        data = json.loads((Path(store.root) / WATCH_FILE).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def save_pr_watch(store, watch):
+    # Bytes, not write_text(newline=...): that argument needs Python 3.10 and this file must run on 3.9.
+    (Path(store.root) / WATCH_FILE).write_bytes((json.dumps(watch, sort_keys=True) + "\n").encode("utf-8"))
+
+
+def pr_moved(pr, entry):
+    """Comments, reviews and pushes all move a PR's updated_at. No stamp, no earlier read, or a day since: read it."""
+    if not entry or not pr.get("updated_at") or entry.get("updated") != pr["updated_at"] or not entry.get("read"):
+        return True
+    try:
+        age = dt.datetime.now() - dt.datetime.fromisoformat(entry["read"])
+    except (TypeError, ValueError):
+        return True
+    return age >= dt.timedelta(hours=PR_RECHECK_HOURS) or age < dt.timedelta(0)
+
+
+def merge_key(store, repo, pr):
+    """Mergeability depends on the PR's head and the tip of its base branch. None when either is unknown: ask GitHub."""
+    head, base = (pr.get("head") or {}).get("sha"), (pr.get("base") or {}).get("ref")
+    if not head or not base:
+        return None
+
+    def tip():
+        try:
+            data = gh_json(f"repos/{repo}/git/ref/heads/{base}")
+        except Refused:
+            return None
+        return (data.get("object") or {}).get("sha") if isinstance(data, dict) else None
+    found = once(store, ("tip", repo, base), tip)
+    return f"{head}..{found}" if found else None
+
+
+SLOTS_FILE, SLOTS_SECONDS = "slots.json", 120
+
+
+def open_pr_count(store, repo, named=None, fresh=False):
+    """How many open PRs this account (or work.prs.authors) has on the repository. `next` and `rank` need it on every
+    call, so the count is kept for two minutes; every sync renews it and issue-pr drops it."""
+    path, key = Path(store.root) / SLOTS_FILE, {"repo": repo, "authors": sorted(named or [])}
+    if not fresh:
+        try:
+            kept = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            kept = {}
+        if isinstance(kept, dict) and kept.get("key") == key and 0 <= time.time() - kept.get("at", 0) < SLOTS_SECONDS:
+            return kept["open"]
+    authors = set(named or [agent_login(store)])
+    count = len([p for p in open_pulls(store, repo) if (p.get("user") or {}).get("login") in authors])
+    try:
+        path.write_bytes((json.dumps({"key": key, "at": time.time(), "open": count}) + "\n").encode("utf-8"))
+    except OSError:
+        pass  # a read-only state folder only loses the saving
+    return count
+
+
+def forget_pr_count(store):
+    try:
+        (Path(store.root) / SLOTS_FILE).unlink()
+    except OSError:
+        pass
 
 
 def pr_conflicts(store, items, config, work_block, repo, open_prs):
@@ -585,7 +927,7 @@ def pr_conflicts(store, items, config, work_block, repo, open_prs):
     handled = {i.get("conflict_key") for i in items if i.get("conflict_of")}
     for pr in open_prs:
         number = pr["number"]
-        detail = gh_json(f"repos/{repo}/pulls/{number}")
+        detail = pull_detail(store, repo, number)
         if detail.get("mergeable") is not False or detail.get("mergeable_state") != "dirty":
             continue  # None means GitHub is still computing; the next sync sees it
         key = f"{detail['head']['sha']}..{detail['base']['sha']}"
@@ -626,6 +968,8 @@ def _exists(slug, path, ref):
     try:
         gh("api", f"repos/{slug}/contents/{path}?ref={ref}", "--silent")
         return True
+    except GhDown:
+        raise  # no answer is not "gone": the PR's image check is skipped this sync
     except Refused:
         return False
 
@@ -662,16 +1006,19 @@ def check_image(url, refs, cache):
     return result
 
 
-def pr_image_scan(repo, number, authors, cache=None):
+def pr_image_scan(repo, number, authors, cache=None, store=None, row=None):
     """Stale image links in an agent PR's body and in conversation comments the agent left on it."""
     cache = {} if cache is None else cache
-    pr = gh_json(f"repos/{repo}/pulls/{number}")
-    default = json.loads(gh("api", f"repos/{repo}") or "{}").get("default_branch", "main")
+    if row and "body" in row and (row.get("head") or {}).get("sha"):
+        pr = row  # the sync's list row already holds the body and the head: no detail call
+    else:
+        pr = pull_detail(store, repo, number) if store is not None else gh_json(f"repos/{repo}/pulls/{number}")
+    default = once(store, ("default", repo), lambda: default_branch(repo)) if store is not None else default_branch(repo)
     refs = [pr["head"]["ref"], pr["head"]["sha"], default]
     texts = []
     if pr["user"]["login"] in authors:
         texts.append({"where": "body", "url": pr["html_url"], "body": pr.get("body") or ""})
-    comments = pr_comments(repo, number)
+    comments = pr_comments(repo, number, store)
     done = {m for c in comments for m in re.findall(r"<!-- grw-images: (\S+) -->", c["body"])}
     for c in comments:
         if c["who"] in authors and c["id"].startswith("c") and c["id"] not in done and "<!-- grw-images:" not in c["body"]:
@@ -710,7 +1057,7 @@ def fix_pr_images(store, repo, number, found):
 
 def pr_authors(store):
     config = store.profile().get("work", {}).get("prs") or {}
-    return set(config.get("authors") or [json.loads(gh("api", "user"))["login"]])
+    return set(config.get("authors") or [agent_login(store)])
 
 
 def cmd_pr_images(store, args):
@@ -734,7 +1081,7 @@ def pr_image_items(store, items, config, work_block, repo, open_prs, authors):
     handled = {i.get("images_key") for i in items if i.get("images_of")}
     for pr in open_prs:
         try:
-            stale = pr_image_scan(repo, pr["number"], authors, cache)
+            stale = pr_image_scan(repo, pr["number"], authors, cache, store, row=pr)
         except (Refused, KeyError, TypeError, ValueError):
             continue  # an image check never stops the rest of the sync
         if not stale:
@@ -752,7 +1099,7 @@ def pr_image_items(store, items, config, work_block, repo, open_prs, authors):
 
 def cmd_pr_sync(store, args):
     items = store.items()
-    report = pr_sync(store, items)
+    report = pr_sync(store, items, full=getattr(args, "full", False))
     if report is None:
         raise Refused(['no "work.prs" or "work.issues" block in profile.json names the repo'])
     store.save_items(items)
@@ -878,7 +1225,8 @@ def cmd_issue_close(store, args):
     repo, number = config["repo"], item["issue"]
     if acceptance(config)["enabled"]:
         return label_for_acceptance(store, items, item, acceptance(config)["label"], repo, args.evidence)
-    url = post_issue_comment(store, repo, number, f"**Done.** PR #{item['merged_pr']} merged. {args.evidence}\n\nClosing as completed. Reopen it if anything is missing.")
+    url = post_issue_comment(store, repo, number, f"**Done.** PR #{item['merged_pr']} merged. {args.evidence}{verify_pointer(item)}\n\n"
+                             "Closing as completed. Reopen it if anything is missing.")
     gh("issue", "close", str(number), "-R", repo, "--reason", "completed")
     item.update({"state": "done", "closeout": False, "evidence": f"closed after PR #{item['merged_pr']} merged: {args.evidence}",
                  "oracle": "agent", "finished": stamp()})
@@ -892,7 +1240,7 @@ def cmd_issue_close(store, args):
 def label_for_acceptance(store, items, item, label, repo, evidence):
     """With acceptance labels on, a person closes the issue: comment the evidence and label it instead."""
     number, merged = item["issue"], f"#{item['merged_pr']}"
-    url = post_issue_comment(store, repo, number, f"**Done.** PR {merged} merged. {evidence}\n\n"
+    url = post_issue_comment(store, repo, number, f"**Done.** PR {merged} merged. {evidence}{verify_pointer(item)}\n\n"
                              f"I added the `{label}` label so a person can check the work and close the issue.")
     create_label(repo, label)
     gh("issue", "edit", str(number), "-R", repo, "--add-label", label)
@@ -1056,6 +1404,9 @@ def cmd_issue_pr(store, args):
     items = store.items()
     item = issue_item(items, args.id)
     refuse_new_work(store, "issue-pr", item)
+    where = verify_where(config)
+    steps = verify_steps(args.verify) if where != "none" else []  # off: nothing is asked for, and steps given anyway are not written
+    refuse_banned(store, " ".join(steps), "verification steps")
     repo, number = config["repo"], item["issue"]
     hits = find_overlaps(repo, args.title, number, args.base, args.branch)
     series = ""
@@ -1076,7 +1427,8 @@ def cmd_issue_pr(store, args):
                            f"reword these to Moves #N to {gate['label']} (amend the last commit, or rebase and reword, then push the branch with --force-with-lease "
                            "before it has a PR), or squash the branch into one commit without the keyword"] + hits)
     body = (f"{link}\n\n{series}Opened by an AI agent (session `{store.sid}`) for human review. Nothing merges without a person.\n\n"
-            f"## Why this is a good idea\n{args.why}\n\n## Why it may not be\n{args.why_not}\n\n## What was checked\n{args.evidence}\n\n{MARKER}\n")
+            f"## Why this is a good idea\n{args.why}\n\n## Why it may not be\n{args.why_not}\n\n## What was checked\n{args.evidence}\n\n"
+            + (verify_block(steps) + "\n\n" if where in ("pr", "both") else "") + f"{MARKER}\n")
     refuse_banned(store, body + " " + args.title, "PR text")
     command = ["pr", "create", "-R", repo, "--head", args.branch, "--title", args.title, "--body-file", "-"]
     if args.base:
@@ -1088,9 +1440,15 @@ def cmd_issue_pr(store, args):
     for label in config.get("pr_labels", []) + ([SERIES_LABEL] if args.series else []):
         command += ["--label", label]
     url = gh(*command, stdin=body).strip()
+    forget_pr_count(store)  # one slot fewer from now on
     pr = url.rstrip("/").rsplit("/", 1)[-1]
-    post_issue_comment(store, repo, number, f"Pull request for review: {url}")
+    comment = post_issue_comment(store, repo, number, verify_comment(url, steps, where))
+    # A PR for a tracked issue is always listed in its Development section. `Closes #N` does that only for a PR into the default branch.
+    keyword_links = not gate["enabled"] and (not args.base or args.base == default_branch(repo))
+    development = None if keyword_links else link_development(repo, number, pr)
     item.update({"state": "waiting-on-human", "pr": pr, "pr_repo": repo, "waits_for": f"review of {url}", "pr_url": url})
+    if where != "none":
+        item["verify"] = dict({"steps": steps, "where": where, "at": stamp(), "pr": pr}, **({"comment": comment} if where != "pr" else {}))
     if args.person:
         item["person"] = args.person
     item.pop("lease_until", None)
@@ -1100,7 +1458,75 @@ def cmd_issue_pr(store, args):
     if args.series:
         earlier = [(h["pr"], h["title"]) for h in hits if h.get("series") == args.series or h.get("pr")]
         sync_series(repo, args.series, sorted(earlier) + [(int(pr), args.title)])
-    return {"id": item["id"], "pr": url}
+    return dict({"id": item["id"], "pr": url, "verify": where}, **({"development": development} if development else {}))
+
+
+def cmd_issue_verify(store, args):
+    """The change moved after the PR opened (a review fix, a redo): replace the steps where they were written."""
+    config = work(store, "issues")
+    where = verify_where(config)
+    if where == "none":
+        raise Refused(['verification steps are off for this project: "work.issues.verification" is "none"'])
+    steps = verify_steps(args.verify)
+    refuse_banned(store, " ".join(steps), "verification steps")
+    items = store.items()
+    item = issue_item(items, args.id)
+    repo, number, pr = config["repo"], item["issue"], args.pr or item.get("pr")
+    if not pr:
+        raise Refused(["this issue has no pull request yet: issue-pr takes the steps with --verify"])
+    marked = ready_for_steps(repo, pr, args.ready)
+    url = item.get("pr_url") if str(item.get("pr")) == str(pr) else None
+    record, old = {"steps": steps, "where": where, "at": stamp(), "pr": str(pr)}, item.get("verify") or {}
+    if where != "pr":
+        text, known = verify_comment(url or f"https://github.com/{repo}/pull/{pr}", steps, where), comment_id(old.get("comment"))
+        if known:  # edit the comment in place, so the issue never shows two sets of steps
+            refuse_banned(store, text, "comment")
+            gh("api", "-X", "PATCH", f"repos/{repo}/issues/comments/{known}", "-F", "body=@-", stdin=agent_comment(store, text))
+            record["comment"] = old["comment"]
+        else:
+            record["comment"] = post_issue_comment(store, repo, number, text)
+    if where != "issue":
+        body = json.loads(gh("pr", "view", str(pr), "-R", repo, "--json", "body") or "{}").get("body", "")
+        gh("pr", "edit", str(pr), "-R", repo, "--body-file", "-", stdin=with_verify(body, verify_block(steps)))
+    item["verify"] = record
+    touch(item)
+    store.save_items(items)
+    store.event("verify", id=item["id"], issue=number, pr=str(pr), where=where)
+    return {"id": item["id"], "verify": where, "steps": len(steps), "comment": record.get("comment"), "pr": str(pr), "marked_ready": marked}
+
+
+NO_ISSUE_NOTE = "No issue is assigned to this pull request, so its verification steps are only here, in the description."
+
+
+def cmd_pr_verify(store, args):
+    """A PR with no issue. Its steps go in the PR body when the project writes steps there ("pr" or "both"). A project
+    that writes them on the issue only has no place for them, so nothing is written."""
+    items = store.items()
+    item = find_item(items, args.id)
+    if item.get("issue"):
+        raise Refused([f"{item['id']} is issue #{item['issue']}: grw.py issue-verify writes its steps"])
+    where = verify_where({"verification": verify_place(store)})
+    if where in ("issue", "none"):
+        why = "steps are off for this project" if where == "none" else "this project writes steps on the issue only, and this PR has no issue"
+        return {"id": item["id"], "verify": where, "written": False, "why": why}
+    steps = verify_steps(args.verify)
+    refuse_banned(store, " ".join(steps), "verification steps")
+    pr = args.pr or item.get("pr")
+    if not pr:
+        raise Refused(["say which pull request: --pr N"])
+    repo = item.get("pr_repo") or overlap_repo(store)
+    marked = ready_for_steps(repo, pr, args.ready)
+    body = json.loads(gh("pr", "view", str(pr), "-R", repo, "--json", "body") or "{}").get("body", "")
+    gh("pr", "edit", str(pr), "-R", repo, "--body-file", "-", stdin=with_verify(body, verify_block(steps)))
+    record, old = {"steps": steps, "where": where, "at": stamp(), "pr": str(pr)}, item.get("verify") or {}
+    if where == "both":  # the issue half has nowhere to go: say so on the PR, once
+        said = old.get("no_issue") if old.get("pr") == str(pr) else None
+        record["no_issue"] = said or gh("pr", "comment", str(pr), "-R", repo, "--body-file", "-", stdin=agent_comment(store, NO_ISSUE_NOTE)).strip()
+    item.update({"verify": record, "pr": str(pr), "pr_repo": repo})
+    touch(item)
+    store.save_items(items)
+    store.event("verify", id=item["id"], pr=str(pr), where=where)
+    return {"id": item["id"], "verify": where, "written": True, "steps": len(steps), "pr": str(pr), "marked_ready": marked}
 
 
 def existing_tickets(repo):
@@ -1298,7 +1724,8 @@ def add_parsers(add):
     add("issue-sync", cmd_issue_sync, "pull GitHub issues into the ledger")
     p = add("issue-acceptance", cmd_issue_acceptance, "label open issues whose PRs all merged for a person's acceptance check; never closes")
     p.add_argument("--dry-run", action="store_true", help="list what would be labelled; change nothing")
-    add("pr-sync", cmd_pr_sync, "owner comments on open agent PRs become items to address")
+    p = add("pr-sync", cmd_pr_sync, "owner comments on open agent PRs become items to address")
+    p.add_argument("--full", action="store_true", help="read every open PR again, also those that have not moved since the last sync")
     p = add("issue-accept", cmd_issue_accept, "triage says an agent can fix it: make it normal work")
     p.add_argument("id")
     p.add_argument("--value", type=int)
@@ -1322,10 +1749,21 @@ def add_parsers(add):
     p.add_argument("--why", required=True, help="why this PR is a good idea")
     p.add_argument("--why-not", required=True, help="why it may not be")
     p.add_argument("--evidence", required=True)
+    p.add_argument("--verify", action="append", help="one step a person follows to check the change, and what they should see; repeat per step")
     p.add_argument("--base")
     p.add_argument("--person")
     p.add_argument("--series", help="one part of a bigger change split on purpose: labels it and names the part in the body")
     p.add_argument("--not-duplicate", help="pr-overlap matched, but this is a different concept because...")
+    p = add("issue-verify", cmd_issue_verify, "replace a PR's verification steps after the change moved; edits the issue comment and PR body in place")
+    p.add_argument("id")
+    p.add_argument("--verify", action="append", help="one step and what the person should see; repeat per step")
+    p.add_argument("--pr", type=int, help="the PR, when the item does not record one")
+    p.add_argument("--ready", action="store_true", help="the PR is a draft and the work is finished: mark it ready for review, then write the steps")
+    p = add("pr-verify", cmd_pr_verify, "write or replace the verification steps of a PR that has no issue, in the PR body")
+    p.add_argument("id")
+    p.add_argument("--verify", action="append", help="one step and what the person should see; repeat per step")
+    p.add_argument("--pr", type=int, help="the PR, when the item does not record one")
+    p.add_argument("--ready", action="store_true", help="the PR is a draft and the work is finished: mark it ready for review, then write the steps")
     p = add("issue-close", cmd_issue_close, "the last agent PR merged and the issue is wholly done: comment and close it")
     p.add_argument("id")
     p.add_argument("--evidence", required=True, help="how you checked every part of the issue is done")
