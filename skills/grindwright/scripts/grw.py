@@ -10,8 +10,9 @@ State lives in one folder (default ai-docs/grind in the current directory, or --
   rules.jsonl   answers turned into rules
   session.json  the running session's budget and pause state (sessions/<name>.json when named)
   BOARD.md, WAITING.md  generated for people: who works where, which decisions are waited on
+  pr_watch.json, slots.json  what the last sync read of each open PR, and the open PR count; safe to delete
 
-Every command prints one JSON object, except plan, which prints markdown. Exit 0 ok, 1 usage or
+Every command prints one JSON object on one line (--pretty, or "pretty": true in the profile, indents it), except plan, which prints markdown. Exit 0 ok, 1 usage or
 state error, 2 a gate refused (the JSON says why). Standard library only, Python 3.9 or newer.
 """
 import argparse
@@ -914,9 +915,10 @@ def slot_text(slots):
     return f"no open PR slot: {slots['open']} of {slots['cap']} open on {slots['repo']}; {NO_SLOT_TEXT}"
 
 
-def open_pr_slots(profile):
+def open_pr_slots(profile, store):
     """Open PR slots from GitHub, not the ledger: the cap (work.prs.cap, else the first greenlighter's review_cap) minus this
-    account's open PRs on the project's repository. None when there is no repository or cap, or GitHub cannot be read."""
+    account's open PRs on the project's repository. None when there is no repository or cap, or GitHub cannot be read.
+    The count is kept for two minutes (grw_work.open_pr_count), so next and rank do not call GitHub every time."""
     work = profile.get("work") or {}
     prs, issues = work.get("prs") or {}, work.get("issues") or {}
     repo = prs.get("repo") or issues.get("repo")
@@ -925,11 +927,9 @@ def open_pr_slots(profile):
     if not repo or cap is None:
         return None
     try:
-        authors = set(prs.get("authors") or [json.loads(grw_work.gh("api", "user"))["login"]])
-        rows = grw_work.gh_pages(f"repos/{repo}/pulls?state=open&per_page=100")
+        count = grw_work.open_pr_count(store, repo, prs.get("authors"))
     except Exception:
         return None
-    count = len([p for p in rows if (p.get("user") or {}).get("login") in authors])
     return {"repo": repo, "open": count, "cap": cap, "free": cap - count}
 
 
@@ -937,7 +937,7 @@ def ranking(store, args):
     profile, road, items = store.profile(), store.road(), store.items()
     alive, idle, report = hosts_for(args, profile)
     quiet = grw_work.new_work_off(store)
-    slots = open_pr_slots(profile)
+    slots = open_pr_slots(profile, store)
     result = select(profile, road, items, store.events(), store.session(), alive, idle, closed_lanes(profile), sid=store.sid, quiet=quiet,
                     gates=grw_handoff.gates(store, items), slots=slots)
     result["quiet"] = quiet
@@ -947,12 +947,49 @@ def ranking(store, args):
     return result
 
 
+TOP = 10
+
+
+def cut(answer, top=TOP, keys=("deferred",)):
+    """Long lists cost the reader's context and hold little: keep the head and say how many there are."""
+    for key in keys:
+        rows = answer.get(key)
+        if isinstance(rows, list) and top is not None and len(rows) > top:
+            answer[key + "_total"] = len(rows)
+            answer[key] = rows[:top]
+    return answer
+
+
 def cmd_rank(store, args):
-    return ranking(store, args)
+    return cut(ranking(store, args), None if args.all else args.top, ("ranked", "deferred"))
+
+
+def prune(value):
+    """Drop empty lists, empty dicts and nulls, at any depth. False and 0 stay: they are answers."""
+    if isinstance(value, dict):
+        kept = {k: prune(v) for k, v in value.items()}
+        return {k: v for k, v in kept.items() if v not in ([], {}, None)}
+    return value
+
+
+def brief_sync(store, report):
+    """What session start shows of a sync: what moved, and the waits as counts. The full list is in `grw.py sync` and
+    WAITING.md; it grew with the ledger and named nothing the session can act on."""
+    waits = report.pop("still_waiting", [])
+    out = prune(report)
+    people, machines = {}, 0
+    for item in store.items():
+        if item["state"] == "waiting-on-human":
+            people[item.get("person") or "anyone"] = people.get(item.get("person") or "anyone", 0) + 1
+        machines += item["state"] == "waiting-on-machine"
+    notes = [w for w in waits if w.get("unsure") or str(w.get("why") or "").startswith(("still being answered", "askwright not found"))]
+    out["still_waiting"] = prune({"on_people": people, "on_machines": machines or None, "notes": notes[:TOP],
+                                  "all": "grw.py sync, or WAITING.md" if people or machines else None})
+    return out
 
 
 def cmd_next(store, args):
-    answer = next_answer(store, args)
+    answer = cut(next_answer(store, args))
     stuck = unreadable_pages(store)
     if stuck:
         answer["warning"] = ASK_MISSING + " (" + ", ".join(stuck) + ")"
@@ -1093,6 +1130,7 @@ def cmd_claim(store, args):
     item["state"] = "running"
     item["session"] = store.sid
     item["started"] = stamp()
+    item.setdefault("began", item["started"])  # this round of work: kept across re-claims, cleared by done and redo
     item.pop("paused_by", None)
     item.pop("handling", None)
     if getattr(args, "area", None):
@@ -1329,16 +1367,33 @@ def cmd_wait_machine(store, args):
 
 
 def pr_state(number, repo=None):
-    """MERGED, CLOSED or OPEN from gh; None when gh cannot tell, which leaves the item waiting."""
+    """MERGED, CLOSED or OPEN from gh, or ELSEWHERE for a PR merged into a branch that has not reached the default one
+    (a stacked PR: nothing is on the default branch yet). None when gh cannot tell, which leaves the item waiting."""
     gh = shutil.which("gh")
     if not gh:
         return None
     try:
-        out = subprocess.run([gh, "pr", "view", str(number), *(["-R", repo] if repo else []), "--json", "state", "--jq", ".state"],
-                             capture_output=True, text=True, timeout=30)
-    except (OSError, subprocess.SubprocessError):
+        out = subprocess.run([gh, "pr", "view", str(number), *(["-R", repo] if repo else []), "--json", "state,baseRefName,mergeCommit,url"],
+                             capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30)
+        data = json.loads(out.stdout) if out.returncode == 0 else None
+    except (OSError, subprocess.SubprocessError, ValueError):
         return None
-    return out.stdout.strip() if out.returncode == 0 else None
+    if not isinstance(data, dict):
+        return None
+    return merged_where(data, repo) if data.get("state") == "MERGED" else data.get("state")
+
+
+def merged_where(data, repo=None):
+    """MERGED when the merge commit is on the default branch, ELSEWHERE when it is not, None when GitHub cannot say."""
+    found = re.match(r"https://[^/]+/([^/]+/[^/]+)/pull/", data.get("url") or "")
+    slug = repo or (found.group(1) if found else None)
+    if not slug or not data.get("baseRefName"):
+        return "MERGED"
+    pull = {"base": {"ref": data["baseRefName"]}, "merge_commit_sha": (data.get("mergeCommit") or {}).get("oid")}
+    try:
+        return "MERGED" if grw_work.landed(slug, pull, grw_work.default_branch(slug)) else "ELSEWHERE"
+    except Refused:
+        return None
 
 
 def apply_pr_state(item, state):
@@ -1349,6 +1404,8 @@ def apply_pr_state(item, state):
         item["state"] = "ready"
         item.setdefault("checkpoints", []).append({"ts": stamp(), "note": f"PR {item['pr']} closed without merging: read why"})
     else:
+        if state == "ELSEWHERE":  # still waiting, and the wait now says on what
+            item["waits_for"] = f"PR {item['pr']} merged into another branch and is not on the default branch yet"
         return False
     touch(item)
     return True
@@ -1359,6 +1416,12 @@ def cmd_sync(store, args):
     items = store.items()
     ask = find_ask(store.profile())
     report = {"answers": [], "machines": [], "recovered": [], "pr": [], "still_waiting": [], "closed_sets": [], "released": release_blocked(items)}
+    issues_repo = ((store.profile().get("work") or {}).get("issues") or {}).get("repo")
+
+    def issue_owned(item):
+        """Issue sync decides what a merged PR means for an issue's item: finished, or a close-out look first. Finishing it
+        here, before issue sync runs, meant close-out-issue was never offered."""
+        return bool(issues_repo and item.get("issue") and item.get("issue_repo", issues_repo) == issues_repo)
     for item in items:
         if item["state"] == "waiting-on-human" and item.get("set"):
             if not ask:
@@ -1384,7 +1447,8 @@ def cmd_sync(store, args):
                 report["closed_sets"].append(item["id"])
             else:
                 report["still_waiting"].append({"id": item["id"], "person": item.get("person"), "set": item["set"], "unsure": status.get("unsure", [])})
-        elif item["state"] == "waiting-on-human" and item.get("pr") and apply_pr_state(item, pr_state(item["pr"], item["pr_repo"]) if item.get("pr_repo") else pr_state(item["pr"])):
+        elif (item["state"] == "waiting-on-human" and item.get("pr") and not issue_owned(item)
+              and apply_pr_state(item, pr_state(item["pr"], item["pr_repo"]) if item.get("pr_repo") else pr_state(item["pr"]))):
             report["pr"].append({"id": item["id"], "pr": item["pr"], "state": item["state"]})
         elif item["state"] == "waiting-on-human":
             report["still_waiting"].append({"id": item["id"], "person": item.get("person"), "why": item.get("waits_for")})
@@ -1478,6 +1542,7 @@ def cmd_redo(store, args):
         item["appetite_blown"] = True
     item["state"] = "ready"
     item.pop("lease_until", None)
+    item.pop("began", None)  # the next pass needs shots of its own
     touch(item)
     store.save_items(items)
     store.event("redo", id=item["id"], lane=item.get("lane"), note=args.note)
@@ -1493,7 +1558,7 @@ def visible(profile, item):
 def check_shots(store, item, files, allow):
     """Shots must be real evidence: each file exists and was written after the item started.
     Idea from majidmanzarpour's evidence manifest checker (threejs-game-skills, MIT), written fresh."""
-    started = item.get("started")
+    started = item.get("began") or item.get("started")  # a handoff or a new session re-claims; the shots stay evidence
     since = parse_time(started) if started else None
     missing, stale = [], []
     for name in files:
@@ -1540,6 +1605,7 @@ def cmd_done(store, args):
     pictures = shots(store, item, args)
     grw_work.review_steps(store, items, item, getattr(args, "steps_hold", None))  # log reuses done and has no such flag
     item.update({"state": "done", "evidence": args.evidence, "oracle": args.oracle, "finished": stamp()})
+    item.pop("began", None)
     remote_release(store, item)
     if args.provenance:
         item["provenance"] = args.provenance
@@ -1858,7 +1924,7 @@ def cmd_session(store, args):
         store.save_session(session)
         store.event("session_start", budget=args.budget)
         mine = [i["id"] for i in store.items() if i["state"] == "running" and owner_of(i) == store.sid]
-        answer = dict(session, sync=cmd_sync(store, args), next=cmd_next(store, args))
+        answer = dict(session, sync=brief_sync(store, cmd_sync(store, args)), next=cmd_next(store, args))
         if mine:
             answer["yours_running"] = mine
         knowledge = store.profile().get("work", {}).get("knowledge")
@@ -1887,7 +1953,7 @@ def cmd_session(store, args):
         store.save_session(session)
         store.event("paused", reason=args.reason, until=args.until)
         return session
-    verdict = stop_verdict(store, args)
+    verdict = cut(stop_verdict(store, args))
     if args.action == "check":
         return verdict
     if not verdict["may_stop"] and not args.force:
@@ -2120,11 +2186,23 @@ def cmd_approved(store, args):
 
 # ---------------------------------------------------------------- parser
 
+def indent_for(store, args):
+    """One line unless asked: --pretty or --no-pretty on the command wins, then "pretty": true in the profile."""
+    pretty = args.pretty
+    if pretty is None:
+        try:
+            pretty = read_json(store.profile_path, {}).get("pretty") is True
+        except (ValueError, AttributeError, OSError):
+            pretty = False
+    return 1 if pretty else None
+
+
 def build_parser():
     parser = argparse.ArgumentParser(prog="grw.py", description=__doc__.split("\n")[0])
     parser.add_argument("--version", action="version", version=VERSION)
     parser.add_argument("--state", default=os.environ.get("GRINDWRIGHT_STATE", "ai-docs/grind"), help="state folder")
     parser.add_argument("--session", default=os.environ.get("GRINDWRIGHT_SESSION", SOLO), help="this session's name when several share the state")
+    parser.add_argument("--pretty", action=argparse.BooleanOptionalAction, default=None, help="indent the JSON for a person; the default is one line, which costs an agent fewer tokens, unless the profile sets \"pretty\": true")
     sub = parser.add_subparsers(dest="command", required=True)
 
     def add(name, func, help_text=""):
@@ -2176,7 +2254,9 @@ def build_parser():
     p = add("list", cmd_list)
     p.add_argument("--only", choices=STATES)
 
-    probing(add("rank", cmd_rank, "rank everything and say why"))
+    p = probing(add("rank", cmd_rank, "rank everything and say why"))
+    p.add_argument("--top", type=int, default=TOP, help="how many ranked and deferred items to print (default 10); the totals are always given")
+    p.add_argument("--all", action="store_true", help="print the whole ranking")
     p = probing(add("next", cmd_next, "the one thing to do next"))
     p.add_argument("--claim", action="store_true", help="also claim it when the action is work or draft")
     probing(add("plan", cmd_plan, "read-only dry run in markdown"))
@@ -2373,13 +2453,13 @@ def main(argv=None):
                 if args.command != "init":
                     write_board(store)
     except Refused as refusal:
-        print(json.dumps(dict({"ok": False, "refused": refusal.reasons}, **refusal.extra), ensure_ascii=False, indent=1))
+        print(json.dumps(dict({"ok": False, "refused": refusal.reasons}, **refusal.extra), ensure_ascii=False, indent=indent_for(store, args)))
         return 2
     if isinstance(result, str):
         sys.stdout.write(result)
     else:
         code = result.pop("exit", 0)
-        print(json.dumps(dict({"ok": code == 0}, **result), ensure_ascii=False, indent=1))
+        print(json.dumps(dict({"ok": code == 0}, **result), ensure_ascii=False, indent=indent_for(store, args)))
         return code
     return 0
 

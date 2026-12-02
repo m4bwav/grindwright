@@ -345,7 +345,7 @@ class HumanQueue(Base):
 
     def slots(self, free):
         real = grw.open_pr_slots
-        grw.open_pr_slots = lambda profile: {"repo": "o/r", "open": 20 - free, "cap": 20, "free": free}
+        grw.open_pr_slots = lambda profile, store=None: {"repo": "o/r", "open": 20 - free, "cap": 20, "free": free}
         self.addCleanup(setattr, grw, "open_pr_slots", real)
 
     def test_no_open_pr_slot_on_github_defers_all_code_work(self):
