@@ -613,6 +613,31 @@ def claims_issue(pr, number):
     return re.search(pattern, pr.get("body") or "") is not None
 
 
+def claimed_issues(body):
+    """The same-repository issues a PR body claims with a keyword (`Moves #N to ...`, `Refs #N`, `Part of #N`, `Closes #N`),
+    in order. A plain `#N` is a mention: GitHub shows it on the issue's timeline, never in its Development section."""
+    found = re.findall(rf"(?i)\b{CLAIM_WORDS}\b[:\s]+(?<![\w/])#(\d+)(?!\d)", body or "")
+    return list(dict.fromkeys(int(n) for n in found))
+
+
+def development_links(repo, open_prs, watch_entries):
+    """Lists every open agent PR in the Development section of each issue its body claims, however the PR was opened
+    (`issue-pr`, or `gh pr create` by hand). Each claim is linked once; the PR's watch entry keeps the issues linked so
+    far, and a failed link is tried again on the next sync. The same caveat as `link_development`: with GitHub's
+    "Auto-close issues with merged linked pull requests" on, merging closes the issue."""
+    report = {}
+    for pr in open_prs:
+        entry = watch_entries[str(pr["number"])]
+        done = set(entry.get("linked", []))
+        todo = [n for n in claimed_issues(pr.get("body")) if n not in done]
+        if not todo:
+            continue
+        results = {n: link_development(repo, n, pr["number"]) for n in todo}
+        entry["linked"] = sorted(done | {n for n, result in results.items() if result == "linked"})
+        report[str(pr["number"])] = {str(n): result for n, result in results.items()}
+    return report
+
+
 def pr_key(source, repo):
     """Same-repository PRs by number, others as owner/name#N."""
     full = (source.get("repository") or {}).get("full_name") or "/".join((source.get("repository_url") or "").split("/")[-2:])
@@ -812,11 +837,15 @@ def pr_sync(store, items, full=False):
     if config.get("images", True):
         report["images"] = pr_image_items(store, items, config, work_block, repo, talk, authors)
     new, read_at = {}, stamp()
+    linked = (pr_watch(store).get(repo) or {}) if full else old  # --full rereads everything, but what is linked stays linked
     for pr in open_prs:
         entry = dict(old.get(str(pr["number"])) or {})
+        if (linked.get(str(pr["number"])) or {}).get("linked"):
+            entry["linked"] = linked[str(pr["number"])]["linked"]
         if pr in merge and keys[pr["number"]] and pull_detail(store, repo, pr["number"]).get("mergeable") is not None:
             entry["merge"] = keys[pr["number"]]  # None: GitHub is still computing, so the next sync asks again
         new[str(pr["number"])] = entry
+    report["development"] = development_links(repo, open_prs, new)
     for pr in talk:
         number = pr["number"]
         fresh = [c for c in pr_comments(repo, number, store)

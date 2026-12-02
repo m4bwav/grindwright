@@ -24,7 +24,7 @@ act on a road that is not confirmed, beyond work every road would include (bugs,
 
 ## The loop
 
-1. `grw.py session start [--budget N]`. It also syncs answers, finished renders, dead sessions' leases, the owner's new comments on your open PRs and their merge conflicts (`pr-sync`; resolve and push, or comment when a person must decide), and names the next action. Any
+1. `grw.py session start [--budget N]`. It also syncs answers, finished renders, dead sessions' leases, the owner's new comments on your open PRs and their merge conflicts (`pr-sync`; resolve and push, or comment when a person must decide; it also lists each open PR in the Development section of the issues its body claims), and names the next action. Any
    free text the owner wrote with the start command, or a direct request in the session, is the top priority, road or not: `grw.py add ... --owner-note`. Owner decisions: `grind_decisions.py add --words` (verbatim). Feedback relayed
    for another person is authoritative: `grw.py relay <id> --person <who> --note ...`. Relay only words that person gave; "it looks ready" from anyone else is not their review.
 2. `grw.py next --claim` after that, which also claims `work` and `draft`. It names one action, in the profile's `order`:
@@ -45,6 +45,9 @@ act on a road that is not confirmed, beyond work every road would include (bugs,
    - `grw.py done <id> --evidence "..." --oracle <rung>`. Rungs: none (reports and research), compile, tests, boot, scripted-play, snapshot, human.
      Use the highest it passed. Only `human` proves it is good; never call machine-checked work fun or finished.
      Approved specs and assets change only with a new approval: `grw.py approved --check` before done.
+   - Code for an issue goes up with `grw.py issue-pr <id> --branch B --title T --why ... --why-not ... --evidence ... --verify "<step>"`,
+     never `gh pr create`: it writes the issue line the acceptance pass reads, lists the PR in the issue's Development
+     section and comments the verification steps on the issue. Then `wait-human`.
    - `grw.py wait-human <id> --set <askwright set> --person <who>`, which runs the gates. Then hand over one inbox
      link in one message and go to step 2.
    - `grw.py wait-machine <id> --done-file <path> --why ...`, with the render detached. Go to step 2.

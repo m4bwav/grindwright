@@ -28,6 +28,8 @@ class AcceptanceGh(FakeGh):
         if "/issues?state=open" in path and "page=" in path:
             page = int(path.rsplit("page=", 1)[1])
             return self.issues[(page - 1) * 100:page * 100]
+        if "/pulls/" in path and ("/comments?" in path or "/reviews?" in path):
+            return []
         if "/timeline" in path:
             return self.timeline.get(int(path.split("/issues/")[1].split("/")[0]), [])
         return super().api(*argv)
@@ -35,6 +37,8 @@ class AcceptanceGh(FakeGh):
     graphql_fails = False
 
     def run(self, *argv, stdin=None):
+        if argv[:2] == ("api", "user"):
+            return '{"login": "agent"}'
         if argv[:2] in (("issue", "view"), ("pr", "view")) and "id" in argv:
             self.calls.append(argv)
             self.stdin.append(stdin)
@@ -303,6 +307,40 @@ class Acceptance(Base):
         self.assertIn("Resource not accessible", out["development"])
         item = next(i for i in grw.Store(self.state).items() if i.get("issue") == 1)
         self.assertEqual((item["state"], item["pr"]), ("waiting-on-human", "9"))
+
+    def open_agent_pr(self, number, body):
+        return {"number": number, "title": f"Change {number}", "body": body, "user": {"login": "agent"},
+                "head": {"ref": f"branch-{number}", "sha": f"h{number}"}, "base": {"ref": "main"}, "updated_at": "2026-01-02T00:00:00Z"}
+
+    def test_pr_sync_lists_every_claimed_issue_in_development_once(self):
+        self.fake.open_prs = [self.open_agent_pr(7, "*From an agent.*\nMoves #3 to ready for acceptance. Moves #4 to ready for acceptance.\n\n"
+                                                    "Part of #6. Follow-up #5 is named in passing, and o/other#8 is another repository.")]
+        code, out = self.run_grw("pr-sync")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(out["development"], {"7": {"3": "linked", "4": "linked", "6": "linked"}})
+        linked = [next(a for a in call if a.startswith("issue=")) for call in self.fake.links()]
+        self.assertEqual(linked, ["issue=issue-node-3", "issue=issue-node-4", "issue=issue-node-6"])
+        self.assertTrue(all("prs[]=pr-node-7" in call for call in self.fake.links()))
+        code, out = self.run_grw("pr-sync", "--full")
+        self.assertEqual((code, out["development"]), (0, {}), out)
+        self.assertEqual(len(self.fake.links()), 3)
+
+    def test_pr_sync_tries_a_failed_link_again(self):
+        self.fake.open_prs = [self.open_agent_pr(7, "Moves #3 to ready for acceptance")]
+        self.fake.graphql_fails = True
+        out = self.run_grw("pr-sync")[1]
+        self.assertIn("not linked", out["development"]["7"]["3"])
+        self.fake.graphql_fails = False
+        self.assertEqual(self.run_grw("pr-sync")[1]["development"], {"7": {"3": "linked"}})
+
+    def test_pr_sync_leaves_other_authors_prs_alone(self):
+        self.fake.open_prs = [dict(self.open_agent_pr(7, "Moves #3 to ready for acceptance"), user={"login": "someone"})]
+        self.assertEqual(self.run_grw("pr-sync")[1]["development"], {})
+        self.assertFalse(self.fake.links())
+
+    def test_claimed_issues_reads_keywords_not_mentions(self):
+        body = "Closes #1, refs #2. Part 2 of #3; see #4. Moves #1 to ready for acceptance. o/r#5"
+        self.assertEqual(grw_work.claimed_issues(body), [1, 2, 3])
 
     def git(self, *argv):
         import subprocess
