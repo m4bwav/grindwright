@@ -11,22 +11,26 @@ Two people each start a grind on their own computer, on the same repository. The
 ```
 
 - `repo` defaults to `work.issues.repo`. `machine` defaults to the host name; give each computer a different one (or set `GRINDWRIGHT_MACHINE`). Two computers with the same `gh` login still tell apart by machine name.
-- Each `gh` login needs push access: a claim is a branch ref.
+- Each `gh` login needs push access: a claim is a ref on the host.
+- Turn on the host's automatic deletion of merged branches (GitHub: Settings → General → Pull Requests → "Automatically delete head branches"). The person merges grindwright's PRs, so grindwright never gets to delete their branches.
 - Create the `agent-working` label once in the repository. Without it, claims still work and only the label is skipped.
 - `"offline": "local"` lets a run carry on when the host cannot be reached. The default refuses the claim instead, since a claim the other computer cannot see is how duplicate work starts.
 
 ## How a claim works
 
-`claim` (and `next --claim`) first creates the ref `grind-claim/<key>` on the host, where the key is `issue-N`, `pr-N`, or `t-<hash of the title>` for an item with no issue. Creating a ref that already exists fails, so only one computer can win, even when both try in the same second. A test on GitHub with four simultaneous creates: one won and three got HTTP 422. The ref points at an empty commit whose message says which machine and session hold it and until when. It never touches work branches and is never merged.
+`claim` (and `next --claim`) first creates the ref `refs/grindwright/claims/<key>` on the host, where the key is `issue-N`, `pr-N`, or `t-<hash of the title>` for an item with no issue. Creating a ref that already exists fails, so only one computer can win, even when both try in the same second. A test on GitHub with four simultaneous creates: one won and three got HTTP 422; the same holds outside `refs/heads/` (checked 2026-12-03). The ref points at an empty commit whose message says which machine and session hold it and until when. It is not a branch: the host does not list it with branches or offer a pull request for it, and a plain `git fetch` does not download it. It never touches work branches and is never merged.
+
+A claim lasts only while the work runs. It never outlives the work because nothing waits on it: once the work is in a PR, the open PR keeps the other computers off the issue, and any claim whose lease ran out is deleted by whichever computer syncs next. Earlier versions made claims as branches `grind-claim/<key>`; they are still read and honoured, moved to the new place when claimed again, and swept like any other claim.
 
 | Event | What happens |
 |---|---|
 | The other computer holds a fresh claim | `claim` is refused with who and until when; the item is marked `held_remote` and `next` defers it ("another computer is on it") |
 | `checkpoint` | Renews the claim with a fast-forward update; a renewal that loses to a take-over fails |
 | `handoff` from another session | Ends the claim's lease with a fast-forward update recording `handed_to`; the record is kept, and the addressee's claim takes it over. A fresh claim is never taken over, even with `--take-over` ([handoff](handoff.md)) |
-| `done`, `drop`, `session release` | Deletes the ref, and removes the label from the issue |
+| The item leaves `running` for a person, a machine or the archive (`waiting-on-human`, `waiting-on-machine`, `drafted`, `done`, `dropped`), by any command | Deletes the ref and removes the label from the issue. The check runs after every command, so a new state change cannot forget it. `session release` deletes it too; `session pause` keeps it for the same session |
+| An open PR names the issue as its work (title, or `Moves`/`Closes`/`Refs`/`Part of #N` in the body) and it is not this item's own PR | `claim` is refused, `sync` marks the item `held_pr`, and `next` defers it ("its work is in review"). This is what keeps other computers off an issue during review |
 | The holder died | After `lease_hours` without renewal, another computer's `claim` takes it over with a fast-forward update (also only one winner) and continues from the dead holder's pushed branch |
-| `sync` (every session start) | Reads every claim: marks items another computer holds, gives back refs this computer still holds for items no longer running, and lists claims for items this ledger does not know (`unknown_here`) |
+| `sync` (every session start) | Reads every claim: marks items another computer holds, gives back refs this computer still holds for items no longer running, deletes every claim whose lease ran out more than an hour ago, whoever made it (`swept`), marks items an open PR carries (`in_review`), and lists claims for items this ledger does not know (`unknown_here`) |
 | `grw.py remote` | Lists all claims, newest first |
 
 On an issue, the first claim also adds the `agent-working` label and posts one marked comment naming the machine, so people and other tools see it too.
@@ -47,4 +51,4 @@ A claim only protects work both computers know by the same key. Two discovery pa
 - A claim stops two computers taking one item; it does not stop overlapping edits from two different items. Areas are local only. Name narrow items, merge small PRs often, and let `pr-sync` raise conflicts.
 - Each sync reads every claim ref (one call per claim). Fine for tens; a large crew should keep items few and short.
 - GitHub does not document ref creation as atomic; the lock rests on the tested 422 and on fast-forward-only updates.
-- Branch protection rules matching `grind-claim/*` would block claims. Leave that pattern unprotected.
+- Rules that restrict ref creation outside branches and tags (GitHub push rulesets) would block claims. Leave `refs/grindwright/*` unrestricted.
