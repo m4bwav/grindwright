@@ -603,14 +603,43 @@ def names_issue(pr, number):
 CLAIM_WORDS = r"(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?|refs?|references|moves|part(?:\s+\w+)?\s+of)"
 
 
+def claim_pattern(number=r"\d+"):
+    """A keyword before an issue reference: group 1 is the `owner/repo` prefix (empty for this repository), group 2 the number."""
+    return rf"(?i)\b{CLAIM_WORDS}\b[:\s]+((?:[\w.-]+/[\w.-]+)?)#({number})(?!\d)"
+
+
 def claims_issue(pr, number):
     """A merged PR counts as the issue's work only when its title names the issue or its body says so with a keyword
     (`Closes #N`, `Refs #N`, `Moves #N to ready for acceptance`, `Part 2 of #N`, also `owner/repo#N`). A plain mention, such as a follow-up named in
     passing, does not."""
     if re.search(rf"(?<![\w/])#{number}(?!\d)", pr.get("title") or ""):
         return True
-    pattern = rf"(?i)\b{CLAIM_WORDS}\b[:\s]+(?:[\w.-]+/[\w.-]+)?#{number}(?!\d)"
-    return re.search(pattern, pr.get("body") or "") is not None
+    return re.search(claim_pattern(number), pr.get("body") or "") is not None
+
+
+def claimed_issues(body):
+    """The same-repository issues a PR body claims with a keyword (`Moves #N to ...`, `Refs #N`, `Part of #N`, `Closes #N`),
+    in order. A plain `#N` is a mention: GitHub shows it on the issue's timeline, never in its Development section."""
+    found = [int(n) for prefix, n in re.findall(claim_pattern(), body or "") if not prefix]
+    return list(dict.fromkeys(found))
+
+
+def development_links(repo, open_prs, watch_entries):
+    """Lists every open agent PR in the Development section of each issue its body claims, however the PR was opened
+    (`issue-pr`, or `gh pr create` by hand). Each claim is linked once; the PR's watch entry keeps the issues linked so
+    far, and a failed link is tried again on the next sync. The same caveat as `link_development`: with GitHub's
+    "Auto-close issues with merged linked pull requests" on, merging closes the issue."""
+    report = {}
+    for pr in open_prs:
+        entry = watch_entries[str(pr["number"])]
+        done = set(entry.get("linked", []))
+        todo = [n for n in claimed_issues(pr.get("body")) if n not in done]
+        if not todo:
+            continue
+        results = {n: link_development(repo, n, pr["number"]) for n in todo}
+        entry["linked"] = sorted(done | {n for n, result in results.items() if result == "linked"})
+        report[str(pr["number"])] = {str(n): result for n, result in results.items()}
+    return report
 
 
 def pr_key(source, repo):
@@ -812,11 +841,15 @@ def pr_sync(store, items, full=False):
     if config.get("images", True):
         report["images"] = pr_image_items(store, items, config, work_block, repo, talk, authors)
     new, read_at = {}, stamp()
+    linked = (pr_watch(store).get(repo) or {}) if full else old  # --full rereads everything, but what is linked stays linked
     for pr in open_prs:
         entry = dict(old.get(str(pr["number"])) or {})
+        if (linked.get(str(pr["number"])) or {}).get("linked"):
+            entry["linked"] = linked[str(pr["number"])]["linked"]
         if pr in merge and keys[pr["number"]] and pull_detail(store, repo, pr["number"]).get("mergeable") is not None:
             entry["merge"] = keys[pr["number"]]  # None: GitHub is still computing, so the next sync asks again
         new[str(pr["number"])] = entry
+    report["development"] = development_links(repo, open_prs, new)
     for pr in talk:
         number = pr["number"]
         fresh = [c for c in pr_comments(repo, number, store)
@@ -859,6 +892,13 @@ def pr_watch(store):
 def save_pr_watch(store, watch):
     # Bytes, not write_text(newline=...): that argument needs Python 3.10 and this file must run on 3.9.
     (Path(store.root) / WATCH_FILE).write_bytes((json.dumps(watch, sort_keys=True) + "\n").encode("utf-8"))
+
+
+def remember_linked(store, repo, pr, number):
+    watch = pr_watch(store)
+    entry = watch.setdefault(repo, {}).setdefault(str(pr), {})
+    entry["linked"] = sorted(set(entry.get("linked", [])) | {number})
+    save_pr_watch(store, watch)
 
 
 def pr_moved(pr, entry):
@@ -1446,6 +1486,8 @@ def cmd_issue_pr(store, args):
     # A PR for a tracked issue is always listed in its Development section. `Closes #N` does that only for a PR into the default branch.
     keyword_links = not gate["enabled"] and (not args.base or args.base == default_branch(repo))
     development = None if keyword_links else link_development(repo, number, pr)
+    if keyword_links or development == "linked":
+        remember_linked(store, repo, pr, number)  # pr-sync's development pass need not link it a second time
     item.update({"state": "waiting-on-human", "pr": pr, "pr_repo": repo, "waits_for": f"review of {url}", "pr_url": url})
     if where != "none":
         item["verify"] = dict({"steps": steps, "where": where, "at": stamp(), "pr": pr}, **({"comment": comment} if where != "pr" else {}))
