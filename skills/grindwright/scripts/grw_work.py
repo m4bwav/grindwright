@@ -410,6 +410,26 @@ def greenlit_by(repo, number, label, people):
     return None
 
 
+CLOSED_EVIDENCE = re.compile(r"issue closed on GitHub|PR \S+ merged and the issue is closed")
+
+
+def closed_by_sync(item):
+    """The item was finished only because its issue was closed (or read as closed, as a short page of the open list did)."""
+    return item.get("oracle") == "human" and CLOSED_EVIDENCE.match(item.get("evidence") or "") is not None
+
+
+def revive(item):
+    """An issue open again is work again: reopened by a person, or never closed at all. The old ending is kept as a note
+    and the agent reads the issue before working on it."""
+    note = f"issue open again; was done: {item.get('evidence')}"
+    item.setdefault("checkpoints", []).append({"ts": stamp(), "note": note})
+    for key in ("evidence", "oracle", "finished", "pr", "pr_repo", "pr_branch", "merged_pr", "closeout", "acceptance", "waits_for", "held_from",
+                "human_only", "held_for_acceptance", "lease_until"):
+        item.pop(key, None)
+    item.update({"state": "ready", "triaged": False, "replied": False})
+    touch(item)
+
+
 def issue_sync(store, items):
     """Open issues become items; replies, closes and green lights move existing items. One list call, more only on change."""
     config = store.profile().get("work", {}).get("issues")
@@ -444,9 +464,14 @@ def issue_sync(store, items):
         known[number] = item
         report["new"].append(item["id"])
     for number, item in known.items():
-        if item["state"] in ("done", "dropped") or item.get("issue_repo", repo) != repo:
+        if item.get("issue_repo", repo) != repo:
             continue
         row = live.get(number)
+        if item["state"] in ("done", "dropped"):
+            if row is None or item["state"] == "dropped" or not closed_by_sync(item):
+                continue
+            revive(item)
+            report.setdefault("revived", []).append(item["id"])
         if row is None:  # the issue is closed
             evidence = None
             if item["state"] != "running" and not item.get("pr"):
@@ -600,12 +625,13 @@ def names_issue(pr, number):
     return re.search(rf"#{number}(?!\d)", (pr.get("title") or "") + " " + (pr.get("body") or "")) is not None
 
 
-CLAIM_WORDS = r"(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?|refs?|references|moves|part(?:\s+\w+)?\s+of)"
+PART_WORDS = r"part(?:\s+\w+)?\s+of"
+CLAIM_WORDS = rf"(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?|refs?|references|moves|{PART_WORDS})"
 
 
-def claim_pattern(number=r"\d+"):
+def claim_pattern(number=r"\d+", words=CLAIM_WORDS):
     """A keyword before an issue reference: group 1 is the `owner/repo` prefix (empty for this repository), group 2 the number."""
-    return rf"(?i)\b{CLAIM_WORDS}\b[:\s]+((?:[\w.-]+/[\w.-]+)?)#({number})(?!\d)"
+    return rf"(?i)\b{words}\b[:\s]+((?:[\w.-]+/[\w.-]+)?)#({number})(?!\d)"
 
 
 def claims_issue(pr, number):
@@ -640,6 +666,14 @@ def development_links(repo, open_prs, watch_entries):
         entry["linked"] = sorted(done | {n for n, result in results.items() if result == "linked"})
         report[str(pr["number"])] = {str(n): result for n, result in results.items()}
     return report
+
+
+def finishes_issue(pr, number):
+    """A claim that is more than a part. `Part of #N` (or `Part 2 of #N`) in the body says the PR is one piece and the
+    rest may never have started, whatever the title says, so acceptance waits for a PR that claims the whole issue."""
+    if not claims_issue(pr, number):
+        return False
+    return re.search(claim_pattern(number, PART_WORDS), pr.get("body") or "") is None
 
 
 def pr_key(source, repo):
@@ -750,8 +784,10 @@ def acceptance_pass(store, items, rows=None, dry_run=False):
     default = None
     made = False
     for number in sorted(eligible):
-        if not any(p.get("merged_at") and claims_issue(p, number) for p in closed_prs):
-            continue  # no merged PR claims it: not worth a timeline call
+        if not any(p.get("merged_at") and finishes_issue(p, number) for p in closed_prs):
+            if any(p.get("merged_at") and claims_issue(p, number) for p in closed_prs):
+                report.setdefault("parts_only", []).append(number)
+            continue  # no merged PR claims the whole issue: not worth a timeline call
         refs = referencing_prs(repo, number, open_prs, closed_prs)
         still_open = [pr_label(k) for k, v in refs.items() if v == "open"]
         merged = sorted((pr_label(k) for k, v in refs.items() if v == "merged"), key=lambda s: (len(s), s))
