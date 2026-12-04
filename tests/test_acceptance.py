@@ -325,6 +325,14 @@ class Acceptance(Base):
         self.assertEqual((code, out["development"]), (0, {}), out)
         self.assertEqual(len(self.fake.links()), 3)
 
+    def test_pr_sync_does_not_link_again_what_issue_pr_linked(self):
+        code, out = self.open_linked_pr()
+        self.assertEqual((code, out["development"]), (0, "linked"), out)
+        self.fake.open_prs = [self.open_agent_pr(9, "Moves #1 to ready for acceptance")]
+        code, out = self.run_grw("pr-sync")
+        self.assertEqual((code, out["development"]), (0, {}), out)
+        self.assertEqual(len(self.fake.links()), 1)
+
     def test_pr_sync_tries_a_failed_link_again(self):
         self.fake.open_prs = [self.open_agent_pr(7, "Moves #3 to ready for acceptance")]
         self.fake.graphql_fails = True
