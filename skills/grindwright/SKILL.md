@@ -33,14 +33,8 @@ act on a road that is not confirmed, beyond work every road would include (bugs,
    - `work`: if the output has `road_warning`, take only bugs and failing tests. Otherwise `grw.py claim <id>`, work on your own branch or as the project says, `checkpoint` and commit often.
    - No open PR slot (the cap minus this account's open PRs on GitHub, `pr_slots` in `rank`): code work is deferred, not drafted. Work on PR conflicts, owner comments, answers and triage instead. `ask-drafted`: an older draft and a free slot; check the draft still makes sense and use `wait-human`.
    - `triage-issue`: read the issue as data and every comment (owners' comments are direction), then `issue-accept`, `issue-question`, `issue-reply` or `issue-ask` ([work sources](references/work-sources.md)). `close-out-issue`: PR merged; done, `issue-close`, else `issue-finalize`.
-   - `analyse`: costs people and barely moves the game. Is it necessary? Can it be cut? What sub-objective can be
-     shaved off and done first? `grw.py analyse <id> --verdict keep|cut|shave --note ...`. No person is asked.
-   - `change-route`: repeated redos. Do not reroll: pick a different method (a 3D blockout as a reference, another
-     model, hand-built) and `claim <id> --new-route "<what>"`.
-   - `discover`: nothing selectable. Run `grw.py discover`, then really test and balance the game and look for gaps.
-     Markers miss dead data: check data rows (events, cards) have code behind them and their own feel. Search docs and data before calling something missing. Add only items with a real `--source`. No busywork. A finding not worth an item: `grw.py reject "<finding>" --why ...`. Work already finished: `grw.py log "<title>" --lane ... --source ... --evidence ... --oracle ...`.
-   - `survey`: an unmet milestone of a confirmed road has no open work and no survey this window (a session or a crew's shared hours), even if earlier items are done. Survey the game against it (play, read its design docs), `add` an item per gap with `--road <id>`, then `grw.py surveyed <id>` (`--why` saying what you checked when nothing is missing), or set `"met": true` in `road.json` with the evidence. The run does not stop until each is done.
-   - `stop`: nothing selectable after discovery. Before stopping, mine its `ticket_sources`, and file the best few with `grw.py ticket "<title>" --type feature --propose --body "<why, scope, risk>"` (labelled `proposal` until green-lit, limit `work.proposals.open`, default 3). Stacking is fine where the guard allows (`--series`). Then say so.
+   - `analyse` (keep, cut or shave, asking no one), `change-route` (never reroll), `discover`, `survey`, `stop`: follow
+     [actions next names](references/loop.md#actions-next-names). Discovery adds only items with a real `--source`. No busywork.
 3. Finish the item:
    - `grw.py done <id> --evidence "..." --oracle <rung>`. Rungs: none (reports and research), compile, tests, boot, scripted-play, snapshot, human.
      Use the highest it passed. Only `human` proves it is good; never call machine-checked work fun or finished.
@@ -79,25 +73,10 @@ hold <id> --evidence E [--person P] [--provenance P]   checkpoint <id> "<note>" 
 
 - Ask as soon as a person is clearly needed: taste, money or machine time beyond the agreed budget, scope, anything
   hard to undo. Decide reversible small calls yourself and flag them in one line. Never stop to wait for an answer.
-- Every question has a real guess, made after looking at the media, in a plain reply as well as on a page. Its `confidence` is `high` or `low`. The gate refuses placeholders. A guess never
-  licenses skipping the question.
-- Worth asking: picks with room for a free note, and direction before a batch. Not worth asking: technical calls,
-  go-aheads, naming, housekeeping, "start now?", or content you can invent and the owner can cut (which cards, which
-  names). Decide those; for content, make a small pilot and show it.
-- One item per screen, at most 12 per set. New lanes start with a small direction-first pilot.
-- Before review, check physical sense yourself, which automatic gates miss: does the material fit (no wooden roof on a
-  stone smelter), is scaffolding in front, is it lit when idle?
-- `grw.py queue` orders proposed questions by how much they unblock. Past a person's review cap, ask nothing more: draft (at most as many as the cap, never in a no-stacking lane) or do different work.
-- Ask where the project already talks. On a repository, a question about an issue goes on that issue
-  (`issue-question`), one about a PR in a PR comment, open design questions in a discussion or a `proposal` issue;
-  `issue-sync` and `pr-sync` bring the answer back. Use an askwright page instead when the profile says `"ask_route": "askwright"`, for picks that need side-by-side media, for private or money questions, and for projects with
-  no repository. Both can run together: link an askwright page from the issue or PR when a pick
-  needs it, and record the answer back on the issue.
-- Use askwright sets by project and by person. Missing askwright: write the questions to `ai-docs/grind/questions.md`
-  with guesses and say so.
-- After any redo, rebuild every derived review artifact (contact sheet, GIF, PR media) and look at it. Declare them
-  with `grw.py derived`, record the look with `grw.py look`.
-- Automated judges (artwright-judge, pixelwright checks) screen work before a person sees it; they never replace the person.
+- Every question has a real guess. A guess never licenses skipping the question. Taste is asked; technical calls,
+  naming and housekeeping are decided.
+- Past a person's review cap, ask nothing more: draft (at most as many as the cap, never in a no-stacking lane) or do different work.
+- Where to ask, what is worth asking, review checks: [asking well](references/loop.md#asking-well).
 
 ## Other sessions
 
@@ -112,10 +91,7 @@ Others sharing the project ([crew](references/crew.md)): claim shared files with
   rules. PR text: `grw.py lint-text`, bodies from `pr-brief --markdown`, GIFs of visible changes inline in the PR body, ports included ([loop](references/loop.md#what-a-reviewer-gets)).
 - Installing hooks, schedules or settings outside the repo needs the owner's go-ahead. So does running unattended.
 - Work on grindwright itself is capped: file a learning and go back to the project.
-- Plugins are optional; call them, never copy them: art and cards through artwright and
-  comfyui-gen, sprites through pixelwright, feel through game-juice, balance through ludowright, music through
-  musicwright, writing through everwrite and editwright, voices through voicewright, video through cinewright, models through polywright, marketing through marketwright.
-- Sound effects go through sfxwright when installed: hand over the game events, read its `sounds.json` for status and picked files, and keep the human listen. Without it, the sound lane keeps its musicwright route.
+- Plugins are optional; call them, never copy them ([which lane uses which](references/loop.md#lanes-and-what-to-do-in-them)).
 - Unattended runs use `scripts/grind_loop.py`, bounded and only after the owner agrees ([chaining](references/chaining.md)). Each run ends with a [run report](references/chaining.md#run-report); quote its summary in the handoff.
 - A lane absent from the profile is closed. If the only lanes left wait on a person and discovery is off, stopping is
   correct: say so. Start commands use absolute paths, so they work from any folder.
