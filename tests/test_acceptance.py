@@ -200,6 +200,53 @@ class Acceptance(Base):
             self.assertFalse(claims({"title": "", "body": body}, 7), body)
         self.assertFalse(claims({"title": "Bump o/r#7", "body": ""}, 7))
 
+    def test_only_a_claim_on_the_whole_issue_finishes_it(self):
+        finishes = grw_work.finishes_issue
+        for body in ("Closes #7", "Refs #7", "Moves #7 to ready for acceptance", "Part of #6. Moves #7 to ready for acceptance."):
+            self.assertTrue(finishes({"title": "", "body": body}, 7), body)
+        self.assertTrue(finishes({"title": "Herds shelter in snow (#7)", "body": ""}, 7))
+        for body in ("Part of #7", "Part 2 of #7", "Closes #8 (part of #7)", "See #7"):
+            self.assertFalse(finishes({"title": "", "body": body}, 7), body)
+        self.assertFalse(finishes({"title": "Tests for #6 and #7", "body": "Moves #6 to ready for acceptance. Part of #7."}, 7))
+
+    def test_merged_parts_alone_never_label_the_issue(self):
+        self.fake.issues = [issue(1, "Strips"), issue(2, "Tracking")]
+        self.fake.closed_prs = [pr(5, "Part of #1. The skill changes; the strips are left for #1."), pr(6, "Closes #9 (part of #2)")]
+        out = self.accept()
+        self.assertEqual((out["ready"], out["labelled"], out["parts_only"]), ([], [], [1, 2]))
+        self.assertEqual(self.fake.edits(), [])
+        self.fake.closed_prs.append(pr(7, "Moves #1 to ready for acceptance"))
+        out = self.accept()
+        self.assertEqual(out["ready"], [{"issue": 1, "merged": ["#5", "#7"]}])
+
+    def test_an_item_finished_by_a_closed_issue_comes_back_when_the_issue_is_open(self):
+        self.set_acceptance(enabled=False)
+        self.fake.issues = [issue(1, "Crash", ("bug",)), issue(2, "Hang", ("bug",))]
+        self.run_grw("issue-sync")
+        first, second = self.tracked()[1]["id"], self.tracked()[2]["id"]
+        self.fake.issues = [issue(2, "Hang", ("bug",))]
+        self.assertEqual(self.run_grw("issue-sync")[1]["closed"], [first])
+        self.assertEqual(self.tracked()[1]["state"], "done")
+        self.run_grw("done", second, "--evidence", "fixed", "--oracle", "tests")
+        self.fake.issues = [issue(1, "Crash", ("bug",)), issue(2, "Hang", ("bug",))]
+        self.assertEqual(self.run_grw("issue-sync")[1]["revived"], [first])
+        row = self.tracked()[1]
+        self.assertEqual((row["state"], row["triaged"]), ("ready", False))
+        self.assertNotIn("evidence", row)
+        self.assertIn("was done: issue closed on GitHub", row["checkpoints"][-1]["note"])
+        self.assertEqual(self.tracked()[2]["state"], "done")
+
+    def test_a_revived_item_with_the_label_waits_for_the_owner(self):
+        self.fake.issues = [issue(1, "Crash", ("bug",))]
+        self.run_grw("issue-sync")
+        item = self.tracked()[1]["id"]
+        self.fake.issues = []
+        self.run_grw("issue-sync")
+        self.fake.issues = [issue(1, "Crash", ("bug", "ready for acceptance"))]
+        out = self.run_grw("issue-sync")[1]
+        self.assertEqual((out["revived"], out["held"]), ([item], [item]))
+        self.assertEqual(self.tracked()[1]["state"], "waiting-on-human")
+
     def test_human_only_and_skip_labels_are_left_alone(self):
         self.fake.issues = [issue(1, "Crash", ("bug", "needs-human")), issue(2, "Hang", ("bug", "wontfix"))]
         self.fake.closed_prs = [pr(5, "Refs #1"), pr(6, "Refs #2")]
