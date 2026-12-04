@@ -41,17 +41,18 @@ act on a road that is not confirmed, beyond work every road would include (bugs,
      Markers miss dead data: check data rows (events, cards) have code behind them and their own feel. Search docs and data before calling something missing. Add only items with a real `--source`. No busywork. A finding not worth an item: `grw.py reject "<finding>" --why ...`. Work already finished: `grw.py log "<title>" --lane ... --source ... --evidence ... --oracle ...`.
    - `survey`: an unmet milestone of a confirmed road has no open work and no survey this window (a session or a crew's shared hours), even if earlier items are done. Survey the game against it (play, read its design docs), `add` an item per gap with `--road <id>`, then `grw.py surveyed <id>` (`--why` saying what you checked when nothing is missing), or set `"met": true` in `road.json` with the evidence. The run does not stop until each is done.
    - `stop`: nothing selectable after discovery. Before stopping, mine its `ticket_sources`, and file the best few with `grw.py ticket "<title>" --type feature --propose --body "<why, scope, risk>"` (labelled `proposal` until green-lit, limit `work.proposals.open`, default 3). Stacking is fine where the guard allows (`--series`). Then say so.
-3. Finish the item one of three ways:
+3. Finish the item:
    - `grw.py done <id> --evidence "..." --oracle <rung>`. Rungs: none (reports and research), compile, tests, boot, scripted-play, snapshot, human.
      Use the highest it passed. Only `human` proves it is good; never call machine-checked work fun or finished.
      Approved specs and assets change only with a new approval: `grw.py approved --check` before done.
+   - An issue's code: `grw.py issue-pr <id>` (flags below), never `gh pr create`. Then `wait-human --pr N`.
    - `grw.py wait-human <id> --set <askwright set> --person <who>`, which runs the gates. Then hand over one inbox
      link in one message and go to step 2.
    - `grw.py wait-machine <id> --done-file <path> --why ...`, with the render detached. Go to step 2.
 4. Failed pass: `grw.py redo <id> "<what was wrong>"`.
 5. Work you find but leave ("needs a plan first", "left for later") goes in with `grw.py add` before you stop, so the next session can select it; a summary line is not a ledger item.
    Repeat until `grw.py session check` allows stopping. It refuses while anything is selectable. Then
-   `grw.py session end --lesson "<plugin>: <lesson> -> <where>"` ([improve the plugins you used](references/loop.md#learn-from-the-work); `--force "<why>"` when a fresh session would do the next item better), run evergreen-wrapup if it is installed (skip quietly if not; a failed wrap-up never blocks), update `HANDOFF.md`, and print the same one-line start command.
+   `grw.py session end --lesson "<plugin>: <lesson> -> <where>"` ([improve the plugins you used](references/loop.md#learn-from-the-work); `--force "<why>"` when a fresh session would do the next item better), run evergreen-wrapup if installed (a failure never blocks), update `HANDOFF.md`, and print the same one-line start command.
 
 ## Keep the bookkeeping small
 
@@ -62,6 +63,7 @@ add "<title>" --lane L --source S --value 1-5 [--human-min N] [--cost S|M|L] [--
 done <id> --evidence E --oracle R [--provenance P]   log "<title>" --lane L --source S --evidence E --oracle R
 wait-human <id> --set S --person P        wait-human <id> --pr N --person P        wait-machine <id> --done-file F --why W
 analyse <id> --verdict shave --note N --shave-title T
+issue-pr <id> --branch B --title T --why W --why-not N --evidence E --verify "<step>"
 hold <id> --evidence E [--person P] [--provenance P]   checkpoint <id> "<note>" [--hill up|top|down]   redo <id> "<note>"   reject "<finding>" --why W
 ```
 
@@ -69,7 +71,7 @@ hold <id> --evidence E [--person P] [--provenance P]   checkpoint <id> "<note>" 
 - Small finished work with no item: one `log`.
 - Know the next item? `add` it. Named only in HANDOFF, the selector never sees it.
 - Checkpoint when a commit or a long render would be lost, not at each step.
-- Run by a driver, never end your turn while a compile, render or test runs in the background: the session ends with it. Wait in the foreground, or checkpoint and finish.
+- Run by a driver, never end your turn while a compile, render or test runs in the background. Wait in the foreground, or checkpoint and finish.
 - A request that names one item: do that item, record it, stop. No discovery and no other lanes unless asked.
 - New work off (`grw.py new-work off|on|show`, [new-work](references/new-work.md)): only what owners raised ranks. `stop`/`no-new-work` is the right end, not drained.
 
@@ -78,7 +80,7 @@ hold <id> --evidence E [--person P] [--provenance P]   checkpoint <id> "<note>" 
 - Ask as soon as a person is clearly needed: taste, money or machine time beyond the agreed budget, scope, anything
   hard to undo. Decide reversible small calls yourself and flag them in one line. Never stop to wait for an answer.
 - Every question has a real guess, made after looking at the media, in a plain reply as well as on a page. Its `confidence` is `high` or `low`. The gate refuses placeholders. A guess never
-  licenses skipping the question: guesses matched few real picks.
+  licenses skipping the question.
 - Worth asking: picks with room for a free note, and direction before a batch. Not worth asking: technical calls,
   go-aheads, naming, housekeeping, "start now?", or content you can invent and the owner can cut (which cards, which
   names). Decide those; for content, make a small pilot and show it.
@@ -87,14 +89,14 @@ hold <id> --evidence E [--person P] [--provenance P]   checkpoint <id> "<note>" 
   stone smelter), is scaffolding in front, is it lit when idle?
 - `grw.py queue` orders proposed questions by how much they unblock. Past a person's review cap, ask nothing more: draft (at most as many as the cap, never in a no-stacking lane) or do different work.
 - Ask where the project already talks. On a repository, a question about an issue goes on that issue
-  (`issue-question`), one about a PR in a PR comment, open design questions in a discussion or a `proposal` issue:
-  the answer sits beside the code, others see it, and `issue-sync` and `pr-sync` bring it back. Use an askwright page instead when the profile says `"ask_route": "askwright"`, for picks that need side-by-side media, for private or money questions, and for projects with
-  no repository. Both can run together: link an askwright page (over a tailnet) from the issue or PR when a pick
+  (`issue-question`), one about a PR in a PR comment, open design questions in a discussion or a `proposal` issue;
+  `issue-sync` and `pr-sync` bring the answer back. Use an askwright page instead when the profile says `"ask_route": "askwright"`, for picks that need side-by-side media, for private or money questions, and for projects with
+  no repository. Both can run together: link an askwright page from the issue or PR when a pick
   needs it, and record the answer back on the issue.
 - Use askwright sets by project and by person. Missing askwright: write the questions to `ai-docs/grind/questions.md`
   with guesses and say so.
 - After any redo, rebuild every derived review artifact (contact sheet, GIF, PR media) and look at it. Declare them
-  with `grw.py derived`, record the look with `grw.py look`; the gate compares file times.
+  with `grw.py derived`, record the look with `grw.py look`.
 - Automated judges (artwright-judge, pixelwright checks) screen work before a person sees it; they never replace the person.
 
 ## Other sessions
