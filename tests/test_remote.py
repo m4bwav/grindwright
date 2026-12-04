@@ -16,6 +16,7 @@ class FakeHost:
 
     def __init__(self):
         self.refs, self.commits, self.calls, self.n = {}, {"base": {"tree": {"sha": "t0"}, "message": "", "parents": []}}, [], 0
+        self.pulls = []
 
     def run(self, *argv, stdin=None):
         self.calls.append(argv)
@@ -35,14 +36,16 @@ class FakeHost:
             return json.dumps({"sha": sha})
         if method == "GET" and tail.startswith("commits/"):
             return json.dumps(self.commits[tail.split("/", 1)[1]])
+        if method == "GET" and path.startswith("repos/o/r/pulls?state=open"):
+            return json.dumps(self.pulls if path.endswith("page=1") else [])
         if method == "POST" and tail == "refs":
-            name = body["ref"][len("refs/heads/"):]
+            name = body["ref"][len("refs/"):]
             if name in self.refs:
                 raise grw_work.Refused(["gh api failed: Reference already exists (HTTP 422)"])
             self.refs[name] = body["sha"]
             return json.dumps({"ref": body["ref"]})
-        if tail.startswith("ref/heads/") or tail.startswith("refs/heads/"):
-            name = tail.split("heads/", 1)[1]
+        if tail.startswith("ref/") or tail.startswith("refs/"):
+            name = tail.split("/", 1)[1]
             if name not in self.refs:
                 raise grw_work.Refused(["gh api failed: Not Found (HTTP 404)"])
             if method == "GET":
@@ -55,9 +58,9 @@ class FakeHost:
                     raise grw_work.Refused(["gh api failed: Update is not a fast forward (HTTP 422)"])
                 self.refs[name] = body["sha"]
                 return "{}"
-        if method == "GET" and tail.startswith("matching-refs/heads/"):
-            prefix = tail.split("heads/", 1)[1]
-            return json.dumps([{"ref": "refs/heads/" + k, "object": {"sha": v}} for k, v in self.refs.items() if k.startswith(prefix)])
+        if method == "GET" and tail.startswith("matching-refs/"):
+            prefix = tail.split("/", 1)[1]
+            return json.dumps([{"ref": "refs/" + k, "object": {"sha": v}} for k, v in self.refs.items() if k.startswith(prefix)])
         raise AssertionError(f"unexpected call {argv}")
 
 
@@ -118,8 +121,81 @@ class TwoComputers(Base):
         code, got = self.on("pc-b", "claim", self.theirs)
         self.assertEqual(code, 0, got)
         self.assertEqual(got["remote"]["took_over"]["machine"], "pc-a")
-        sha = self.host.refs["grind-claim/t-" + grw_work.key_of(self.title)]
+        sha = self.host.refs[self.key()]
         self.assertIn('"machine": "pc-b"', self.host.commits[sha]["message"])
+
+    def key(self, legacy=False):
+        return ("heads/grind-claim/" if legacy else "grindwright/claims/") + "t-" + grw_work.key_of(self.title)
+
+    def plant_legacy(self, machine, until):
+        self.host.n += 1
+        sha = f"c{self.host.n}"
+        holder = {"machine": machine, "session": "solo", "item": "gold", "title": self.title, "at": "2026-11-08T06:00:00", "until": until}
+        self.host.commits[sha] = {"tree": {"sha": "t0"}, "message": "grindwright claim\n\n" + json.dumps(holder), "parents": ["base"]}
+        self.host.refs[self.key(legacy=True)] = sha
+
+    def test_claim_is_a_ref_outside_the_branches(self):
+        self.on("pc-a", "claim", self.mine)
+        self.assertEqual(list(self.host.refs), [self.key()])
+
+    def test_any_command_that_hands_the_item_on_gives_the_claim_back(self):
+        self.on("pc-a", "claim", self.mine)
+        code, got = self.on("pc-a", "set", self.mine, "state=waiting-on-human")
+        self.assertEqual(code, 0, got)
+        self.assertEqual(self.host.refs, {})
+        _, shown = self.on("pc-a", "show", self.mine)
+        self.assertNotIn("remote_claim", shown["item"])
+
+    def test_a_paused_item_keeps_its_claim(self):
+        self.on("pc-a", "claim", self.mine)
+        self.on("pc-a", "session", "pause", "--reason", "lunch")
+        self.assertIn(self.key(), self.host.refs)
+
+    def test_an_open_pr_keeps_other_computers_off_the_issue_in_review(self):
+        for computer, item in (("pc-a", self.mine), ("pc-b", self.theirs)):
+            self.on(computer, "set", item, "issue=680", "triaged=true")
+        self.on("pc-a", "claim", self.mine)
+        self.on("pc-a", "set", self.mine, "pr=682", "state=waiting-on-human")
+        self.assertEqual(self.host.refs, {})
+        self.host.pulls = [{"number": 682, "title": "Un-pinning releases the camera", "body": "Moves #680 to ready for acceptance", "html_url": "u"}]
+        code, got = self.on("pc-b", "claim", self.theirs)
+        self.assertNotEqual(code, 0)
+        self.assertIn("PR #682", json.dumps(got))
+        _, synced = self.on("pc-b", "sync")
+        self.assertEqual(synced["remote"]["in_review"], [{"id": self.theirs, "pr": 682}])
+        _, nxt = self.on("pc-b", "next", "--no-probe")
+        self.assertIn("in review", json.dumps(nxt))
+        self.host.pulls = []
+        self.on("pc-b", "sync")
+        code, got = self.on("pc-b", "claim", self.theirs)
+        self.assertEqual(code, 0, got)
+
+    def test_sync_sweeps_claims_whose_lease_ran_out_whoever_made_them(self):
+        self.on("pc-a", "claim", self.mine)
+        os.environ["GRINDWRIGHT_NOW"] = "2026-11-08T18:30:00"
+        _, synced = self.on("pc-b", "sync")
+        self.assertEqual(synced["remote"]["swept"], [])
+        self.assertIn(self.key(), self.host.refs)
+        os.environ["GRINDWRIGHT_NOW"] = "2026-11-08T19:30:00"
+        _, synced = self.on("pc-b", "sync")
+        self.assertEqual([c["machine"] for c in synced["remote"]["swept"]], ["pc-a"])
+        self.assertEqual(self.host.refs, {})
+
+    def test_a_live_legacy_branch_claim_is_honoured_and_moves_when_taken_over(self):
+        self.plant_legacy("pc-a", "2026-11-08T13:00:00")
+        code, got = self.on("pc-b", "claim", self.theirs)
+        self.assertNotEqual(code, 0)
+        self.assertIn("pc-a", json.dumps(got))
+        os.environ["GRINDWRIGHT_NOW"] = "2026-11-08T13:30:00"
+        code, got = self.on("pc-b", "claim", self.theirs)
+        self.assertEqual(code, 0, got)
+        self.assertEqual(list(self.host.refs), [self.key()])
+
+    def test_an_expired_legacy_branch_claim_is_swept(self):
+        self.plant_legacy("pc-gone", "2026-11-01T00:00:00")
+        _, synced = self.on("pc-b", "sync")
+        self.assertEqual([c["machine"] for c in synced["remote"]["swept"]], ["pc-gone"])
+        self.assertEqual(self.host.refs, {})
 
     def test_remote_lists_claims_and_ticket_first_refuses_untracked(self):
         self.on("pc-a", "claim", self.mine)
