@@ -37,7 +37,7 @@ import grw_status
 import grw_product
 from grw_work import Refused
 
-VERSION = "0.24.0"
+VERSION = "0.24.2"
 FORMAT = 1
 STATES = ("ready", "running", "waiting-on-human", "waiting-on-machine", "done", "dropped")
 COST_UNITS = {"S": 1, "M": 3, "L": 8}
@@ -468,6 +468,9 @@ def select(profile, road, items, events, session, hosts_alive=None, hosts_idle=(
         if item.get("held_remote") and item["state"] == "ready" and item["held_remote"].get("until", "") > now().isoformat(timespec="seconds"):
             held = item["held_remote"]
             deferred.append({"id": item["id"], "title": item["title"], "why": [f"claimed on machine {held.get('machine')} ({held.get('session')}) until {held.get('until')}: another computer is on it"]})
+            continue
+        if item.get("held_pr") and item["state"] == "ready":
+            deferred.append({"id": item["id"], "title": item["title"], "why": [f"PR #{item['held_pr']['pr']} already carries this issue: its work is in review"]})
             continue
         if handled_elsewhere(item, sid):
             deferred.append({"id": item["id"], "title": item["title"], "why": [f"being handled by {item['handling']['session']}"]})
@@ -1171,7 +1174,14 @@ def grw_remote_claim(store, item, items, args):
         return None
     if block.get("ticket_first") and not (item.get("issue") or item.get("review_of") or item.get("conflict_of")):
         raise Refused(["ticket_first: file this as an issue first (ticket), so the other computers see it, then claim the issue's item"])
-    until = (now() + dt.timedelta(hours=block.get("lease_hours", LEASE_HOURS))).isoformat(timespec="seconds")
+    in_review = grw_remote.pr_holding(store, block, item)
+    if in_review:
+        item["held_pr"] = in_review
+        touch(item)
+        store.save_items(items)
+        raise Refused([f"PR #{in_review['pr']} already carries issue #{item['issue']}: its work is in review; take other work"], held_pr=in_review)
+    item.pop("held_pr", None)
+    until =(now() + dt.timedelta(hours=block.get("lease_hours", LEASE_HOURS))).isoformat(timespec="seconds")
     try:
         got = grw_remote.claim(block, item, store.sid, stamp(), until, take_over=getattr(args, "take_over", False))
     except Refused as failed:
@@ -1198,9 +1208,37 @@ def remote_release(store, item):
     if not block:
         return
     with contextlib.suppress(Refused):
-        if grw_remote.release(block, item, item.get("session") or store.sid):
-            item.pop("remote_claim", None)
+        grw_remote.release(block, item, item.get("session") or store.sid)
+        item.pop("remote_claim", None)  # released, or no longer this session's to release: either way nothing to retry
         grw_remote.unannounce(block, item)
+
+
+HANDED_ON = ("waiting-on-human", "waiting-on-machine", "drafted", "done", "dropped")
+
+
+def settle_claims(store):
+    """A claim lasts while the work runs. After every command, an item that went to a person, a machine or the
+    archive gives its claim back, whichever command moved it, so a new state change cannot forget the release."""
+    items = store.items()
+    loose = [i for i in items if i.get("remote_claim") and i["state"] in HANDED_ON]
+    if not loose:
+        return
+    for item in loose:
+        remote_release(store, item)
+    store.save_items(items)
+
+
+def mark_in_review(store, block, items):
+    """Ready items whose issue an open PR already carries: next defers them, claim refuses them."""
+    marked = []
+    for item in items:
+        in_review = grw_remote.pr_holding(store, block, item) if item["state"] == "ready" else None
+        if not in_review:
+            item.pop("held_pr", None)
+            continue
+        item["held_pr"] = in_review
+        marked.append({"id": item["id"], "pr": in_review["pr"]})
+    return marked
 
 
 def cmd_handoff(store, args):
@@ -1483,6 +1521,7 @@ def cmd_sync(store, args):
         block = grw_remote.config(store)
         if block:
             report["remote"] = grw_remote.sync(block, items, store.sid, stamp())
+            report["remote"]["in_review"] = mark_in_review(store, block, items)
     except Refused as failed:
         report["remote"] = {"error": failed.reasons}
     except (KeyError, TypeError, ValueError) as failed:
@@ -2451,6 +2490,7 @@ def main(argv=None):
             with state_lock(store.root):
                 result = args.func(store, args)
                 if args.command != "init":
+                    settle_claims(store)
                     write_board(store)
     except Refused as refusal:
         print(json.dumps(dict({"ok": False, "refused": refusal.reasons}, **refusal.extra), ensure_ascii=False, indent=indent_for(store, args)))

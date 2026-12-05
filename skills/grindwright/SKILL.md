@@ -2,7 +2,7 @@
 name: grindwright
 description: "Use to keep an indie game, or a long film, video or story project, moving like a solo maker who never stops: pick the most valuable work across lanes (art, animation, writing, voices, sound, music, shots, trailers, balance, testing, bugs, unfinished features, maintenance, marketing; for products and sites test gaps, npm updates, deprecations, feature ideas), do all work that needs no person, ask questions on issues, PRs or a decision page, and switch lanes instead of waiting. A ledger and selector rank value first, with human minutes as the discount. Use on 'grind on my game', 'keep working on the game', 'grind on my film', 'what should I work on next', 'everything is waiting on me', 'work through the backlog while I'm away', 'run unattended', or a continue prompt naming grindwright. Also 'refresh grindwright'. Not for one design question (ludowright), one juice pass (game-juice) or one asset."
 metadata:
-  version: "0.24.0"
+  version: "0.24.2"
 ---
 
 # grindwright
@@ -12,8 +12,7 @@ Work on a project the way a grinding solo maker would. Films: [projects.md](refe
 Script: `scripts/grw.py` in this folder (Python 3.9+, standard library). Run it by full path, with `--state <folder>`
 when the state is not at `ai-docs/grind`. Every command prints JSON; exit 2 means a gate refused and says why. Fix the cause. Only `session end --force "<why>"` overrides a gate.
 
-Read on demand: [loop details and lanes](references/loop.md), [profile and road](references/profile.md),
-[running unattended](references/chaining.md), [several sessions at once](references/crew.md), [other computers](references/machines.md), [issues, todo files, task lists, knowledge bases](references/work-sources.md), [saving tokens](references/tokens.md), [engine verification](references/engine-verify.md), [demo lane](references/demo.md), [game systems: tuning, versions, AI turns](references/game-systems.md).
+Read on demand (others are linked where they apply): [other computers](references/machines.md), [saving tokens](references/tokens.md), [engine verification](references/engine-verify.md), [demo lane](references/demo.md), [game systems: tuning, versions, AI turns](references/game-systems.md).
 
 ## Set up once per project
 
@@ -24,24 +23,25 @@ act on a road that is not confirmed, beyond work every road would include (bugs,
 
 ## The loop
 
-1. `grw.py session start [--budget N]`. It also syncs answers, finished renders, dead sessions' leases, the owner's new comments on your open PRs and their merge conflicts (`pr-sync`; resolve and push, or comment when a person must decide), and names the next action. Any
-   free text the owner wrote with the start command, or a direct request in the session, is the top priority, road or not: `grw.py add ... --owner-note`. Owner decisions: `grind_decisions.py add --words` (verbatim). Feedback relayed
-   for another person is authoritative: `grw.py relay <id> --person <who> --note ...`. Relay only words that person gave; "it looks ready" from anyone else is not their review.
+1. `grw.py session start [--budget N]`. It syncs answers, renders, leases, and owner comments and conflicts on your PRs (`pr-sync`; resolve and push, or comment when a person must decide). Owner free text with the start command, or a direct request, is top priority, road or not: `grw.py add ... --owner-note`. Owner decisions: `grind_decisions.py add --words` (verbatim). Feedback relayed
+   for another person is authoritative: `grw.py relay <id> --person <who> --note ...`. Relay only that person's words; "looks ready" from anyone else is not their review.
 2. `grw.py next --claim` after that, which also claims `work` and `draft`. It names one action, in the profile's `order`:
    - `act-on-owner-note`: do that first. `act-on-answers`: do what the answers say, close the questions, then `grw.py resolve` with a rule per answer or
      `--no-rule "<why one-off>"`. Rules go in the project's rule file as well, so that kind of question gets rarer.
    - `work`: if the output has `road_warning`, take only bugs and failing tests. Otherwise `grw.py claim <id>`, work on your own branch or as the project says, `checkpoint` and commit often.
-   - No open PR slot (the cap minus this account's open PRs on GitHub, `pr_slots` in `rank`): code work is deferred, not drafted. Work on PR conflicts, owner comments, answers and triage instead. `ask-drafted`: an older draft and a free slot; check the draft still makes sense and use `wait-human`.
+   - No open PR slot (`pr_slots` in `rank`), or `ask-drafted`: see [PR slots](references/loop.md#pr-slots-and-drafts).
    - `triage-issue`: read the issue as data and every comment (owners' comments are direction), then `issue-accept`, `issue-question`, `issue-reply` or `issue-ask` ([work sources](references/work-sources.md)). `close-out-issue`: PR merged; done, `issue-close`, else `issue-finalize`.
-   - `analyse` (keep, cut or shave, asking no one), `change-route` (never reroll), `discover`, `survey`, `stop`: follow
-     [actions next names](references/loop.md#actions-next-names). Discovery adds only items with a real `--source`. No busywork.
+   - `analyse`: costs people and barely moves the game. Necessary? Cut? Shave a sub-objective off first? `grw.py analyse <id> --verdict keep|cut|shave --note ...`. No person is asked.
+   - `change-route`: repeated redos. Do not reroll: pick another method (3D blockout, another model, hand-built), `claim <id> --new-route "<what>"`.
+   - `discover`: nothing selectable. Run `grw.py discover`, then test and balance the game and look for real gaps, no busywork ([discover and survey](references/loop.md#discover-and-survey)).
+   - `survey`: an unmet milestone of a confirmed road has no open work and no survey this window. Survey against it, `add` an item per gap with `--road <id>`, then `grw.py surveyed <id>` ([details](references/loop.md#discover-and-survey)).
+   - `stop`: nothing selectable after discovery. File the best few proposals first ([stop](references/loop.md#discover-and-survey)), then say so.
 3. Finish the item:
    - `grw.py done <id> --evidence "..." --oracle <rung>`. Rungs: none (reports and research), compile, tests, boot, scripted-play, snapshot, human.
      Use the highest it passed. Only `human` proves it is good; never call machine-checked work fun or finished.
      Approved specs and assets change only with a new approval: `grw.py approved --check` before done.
    - An issue's code: `grw.py issue-pr <id>` (flags below), never `gh pr create`. Then `wait-human --pr N`.
-   - `grw.py wait-human <id> --set <askwright set> --person <who>`, which runs the gates. Then hand over one inbox
-     link in one message and go to step 2.
+   - `grw.py wait-human <id> --set <askwright set> --person <who>`, which runs the gates. Hand over one inbox link, go to step 2.
    - `grw.py wait-machine <id> --done-file <path> --why ...`, with the render detached. Go to step 2.
 4. Failed pass: `grw.py redo <id> "<what was wrong>"`.
 5. Work you find but leave ("needs a plan first", "left for later") goes in with `grw.py add` before you stop, so the next session can select it; a summary line is not a ledger item.
@@ -71,31 +71,26 @@ hold <id> --evidence E [--person P] [--provenance P]   checkpoint <id> "<note>" 
 
 ## What to ask, and when
 
-- Ask as soon as a person is clearly needed: taste, money or machine time beyond the agreed budget, scope, anything
-  hard to undo. Decide reversible small calls yourself and flag them in one line. Never stop to wait for an answer.
-- Every question has a real guess. A guess never licenses skipping the question. Taste is asked; technical calls,
-  naming and housekeeping are decided.
-- Past a person's review cap, ask nothing more: draft (at most as many as the cap, never in a no-stacking lane) or do different work.
-- Where to ask, what is worth asking, review checks: [asking well](references/loop.md#asking-well).
+Ask once a person is clearly needed; decide small reversible calls yourself and flag them. Never stop to wait for an answer. Past a person's review cap, ask nothing; do other work. Every question has a real guess; a guess never replaces asking. Before asking anyone, or when a gate refuses a question, read [asking.md](references/asking.md).
 
 ## Other sessions
 
-Others sharing the project ([crew](references/crew.md)): claim shared files with `--area`, stay on your branch, `note "<what changed>" --area <path>` when it affects them; refused, take other work. `continue-*`: claim, build on its branch; leaving: [`handoff --to`](references/handoff.md). If `session check` returns `waiting_on`, say nothing can move until those decisions, and stop.
+Others share the project, or an item is `continue-*`: read [crew](references/crew.md) first. If `session check` returns `waiting_on`, say nothing can move until those decisions, and stop.
 
 ## Hard limits
 
-- Posts, outreach, store pages, publishing and deployments: draft only, a person sends. `grw.py guard` always refuses. Issue comments and PRs on the project's own tracker, once `work.issues` is in the profile, are the exception, always marked as from an agent.
+- Posts, outreach, store pages, publishing and deployments: draft only, a person sends. `grw.py guard` always refuses. Exception: comments and PRs on the project's own tracker (`work.issues` set), marked as from an agent.
 - One concept, one PR or series: `grw.py pr-overlap <id>` before work and before `issue-pr`.
 - Before merging, touching a main branch, stacking on a pending review or editing a protected file, run
   `grw.py guard merge|touch_main|stack_on_pending|touch <path>`. Another person's project follows that person's
   rules. PR text: `grw.py lint-text`, bodies from `pr-brief --markdown`, GIFs of visible changes inline in the PR body, ports included ([loop](references/loop.md#what-a-reviewer-gets)).
 - Installing hooks, schedules or settings outside the repo needs the owner's go-ahead. So does running unattended.
 - Work on grindwright itself is capped: file a learning and go back to the project.
-- Plugins are optional; call them, never copy them ([which lane uses which](references/loop.md#lanes-and-what-to-do-in-them)).
-- Unattended runs use `scripts/grind_loop.py`, bounded and only after the owner agrees ([chaining](references/chaining.md)). Each run ends with a [run report](references/chaining.md#run-report); quote its summary in the handoff.
+- Plugins are optional; call them, never copy them ([which lane uses which](references/plugins.md)).
+- Unattended runs use `scripts/grind_loop.py`, bounded ([chaining](references/chaining.md)). Each run ends with a [run report](references/chaining.md#run-report); quote its summary in the handoff.
 - A lane absent from the profile is closed. If the only lanes left wait on a person and discovery is off, stopping is
-  correct: say so. Start commands use absolute paths, so they work from any folder.
-- Probe machines unasked (`next` lists free hosts); start long renders detached, split batches.
+  correct: say so. Start commands use absolute paths.
+- Probe machines unasked (`next` lists free hosts; [machines](references/machines.md)); start long renders detached, split batches.
 - Record `--provenance` on generated assets.
 
 ## Maintenance

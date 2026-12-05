@@ -8,10 +8,6 @@ Runners set `ASKWRIGHT_HOME` to a throwaway folder on every command. Fixture pro
 
 ## Runs
 
-### T-20261204-1 · 2026-12-04 · claude plugin eval, trigger-* cases, 3 runs per arm, -j 4, native Windows, isolated ASKWRIGHT_HOME · SKILL.md compaction
-- Triggers 4/4 at 1.00 with, 0.00 without (24 runs, $2.12). The description did not change; the run checks the compacted body still loads and fires.
-- Trap cases not run: they need `--scaffold`, and earlier runs showed the state-changing traps cannot pass in the eval sandbox. The rules they grade stayed in SKILL.md word for word or nearly.
-
 ### T-20261108-1 · 2026-11-08 · `evergreen.py worth --ab`, value-* cases, Sonnet, 3 runs per arm, native Windows, isolated inbox · plugin 0.7.5
 - Passes with / without: cap 3/3 and 3/3, many 3/3 and 2/3, rank 3/3 and 1/3, other 0/3 and 0/3. Total 9/12 and 6/12 (75% vs 50%). Cost x1.42, turns x1.32, time x1.21 (was x1.98, x1.87, x1.52 before the 0.1.7 trim).
 - Tool verdict: CUT again, +25 points inside a noise margin of 38. Recorded in evergreen.json. The owner ruled keep-and-trim on 2026-11-06; this run measures the trim: same gain, cost premium down from about 2x to 1.4x.

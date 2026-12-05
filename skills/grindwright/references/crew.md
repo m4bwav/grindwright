@@ -4,6 +4,10 @@ Start simple. One session per project needs nothing here but separate state fold
 
 Sessions on different computers cannot share a state folder: see [several computers on one project](machines.md).
 
+## In short
+
+Others sharing the project: claim shared files with `--area`, stay on your branch, `note "<what changed>" --area <path>` when it affects them; refused, take other work. `continue-*`: claim, build on its branch; leaving: [`handoff --to`](handoff.md). If `session check` returns `waiting_on`, say nothing can move until those decisions, and stop.
+
 ## Layout
 
 - **One state folder per project.** Ledger, events, board, logs and knowledge never mix. `grind_crew.py` refuses two projects sharing one.
