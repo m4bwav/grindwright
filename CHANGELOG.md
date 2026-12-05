@@ -1,5 +1,9 @@
 # Changelog: grindwright
 
+## 0.24.2 (2026-12-05)
+
+- The size budget counts only what an agent reads. The installed-folder KB row is now "readable markdown in skills/, KB" (.md and .txt under skills/, evals and fixtures excluded; green 150, yellow 250, 105 KB today). Raw installed size, tracked repository size and the largest file under skills/ are info rows: printed, never yellow, red only past an accident ceiling (installed 5 MB, repository 20 MB, any file under skills/ 1 MB). No skill content changed.
+
 ## 0.24.1 (2026-12-05)
 
 - SKILL.md back under its 2,500-token green line (3,497 to 2,500): "What to ask, and when" moved to `references/asking.md` (a two-line summary stays), the discover, survey and stop details and the PR-slot rule to `references/loop.md` ("Discover and survey", "PR slots and drafts"), the plugin-per-lane list to `references/plugins.md`, the "Other sessions" detail to `references/crew.md` ("In short"); the read-on-demand list keeps only references not linked elsewhere. Reason: size budget review 2026-12-05. The installed folder (485 KB) and repository (1,135 KB) stay yellow: the folder is the scripts themselves.
