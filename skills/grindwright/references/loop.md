@@ -107,6 +107,16 @@ Build notes, outside players and early compliance: Hill-Whittall, Indie Game Dev
 
 Film and video projects use other lanes and another ladder: [projects.md](projects.md).
 
+## Discover and survey
+
+- `discover`: nothing selectable. Run `grw.py discover`, then really test and balance the game and look for gaps.
+  Markers miss dead data: check data rows (events, cards) have code behind them and their own feel. Search docs and data before calling something missing. Add only items with a real `--source`. No busywork. A finding not worth an item: `grw.py reject "<finding>" --why ...`. Work already finished: `grw.py log "<title>" --lane ... --source ... --evidence ... --oracle ...`.
+- `survey`: an unmet milestone of a confirmed road has no open work and no survey this window (a session or a crew's shared hours), even if earlier items are done. Survey the game against it (play, read its design docs), `add` an item per gap with `--road <id>`, then `grw.py surveyed <id>` (`--why` saying what you checked when nothing is missing), or set `"met": true` in `road.json` with the evidence. The run does not stop until each is done.
+- `stop`: nothing selectable after discovery. Before stopping, mine its `ticket_sources`, and file the best few with `grw.py ticket "<title>" --type feature --propose --body "<why, scope, risk>"` (labelled `proposal` until green-lit, limit `work.proposals.open`, default 3). Stacking is fine where the guard allows (`--series`). Then say so.
+## PR slots and drafts
+
+- No open PR slot (the cap minus this account's open PRs on GitHub, `pr_slots` in `rank`): code work is deferred, not drafted. Work on PR conflicts, owner comments, answers and triage instead. `ask-drafted`: an older draft and a free slot; check the draft still makes sense and use `wait-human`.
+
 ## Approved files
 
 When the owner approves a spec, design doc or asset, record it: `grw.py approve <files>` stores each file's sha256 in `approved.lock` in the state folder. An approved file changes only after a new approval. `grw.py approved --check [files]` exits 1 and names every approved file that changed or vanished, and any named file never approved; run it before a session claims work done, and ask again for anything it names.
