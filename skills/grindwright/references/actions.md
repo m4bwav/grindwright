@@ -68,7 +68,8 @@ with `--road <id>`, then `grw.py surveyed <id>` (`--why` saying what you checked
 
 Nothing selectable after discovery. Before stopping, mine its `ticket_sources`, and file the best few with
 `grw.py ticket "<title>" --type feature --propose --body "<why, scope, risk>"` (labelled `proposal` until green-lit,
-limit `work.proposals.open`, default 3). Stacking is fine where the guard allows (`--series`). Then say so.
+limit `work.proposals.open`, default 3). Stacking is fine where the guard allows (`--series`). If only human decisions are left, run `grw.py wait-answers`
+first ([crew](crew.md#saying-there-is-nothing-to-do)). Then say so.
 With new work off, `stop` (`no-new-work`) is the right end, not a drained ledger ([new-work](new-work.md)).
 
 ## continue

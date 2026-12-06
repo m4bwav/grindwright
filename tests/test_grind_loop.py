@@ -35,6 +35,11 @@ class Loop(unittest.TestCase):
         path.write_text(body, encoding="utf-8")
         return [sys.executable, str(path)]
 
+    def no_answer_wait(self):
+        """--session-minutes grows by the profile's answer wait (default 30); these tests time out a hung session."""
+        path = self.state / "profile.json"
+        path.write_text(json.dumps(dict(json.loads(path.read_text(encoding="utf-8")), answer_wait_minutes=0)), encoding="utf-8")
+
     def go(self, command, *more):
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
@@ -73,6 +78,7 @@ with open({str(self.state / 'events.jsonl')!r}, 'a') as f:
         self.assertEqual(result["stopped"], "no-progress")
 
     def test_hung_session_stops_at_the_session_limit(self):
+        self.no_answer_wait()
         code, result = self.go(self.fake("import time; time.sleep(30)"), "--session-minutes", "0.01")
         self.assertEqual(result["stopped"], "session-timeout")
         self.assertEqual(code, 2)
@@ -88,6 +94,7 @@ with open({str(self.state / 'events.jsonl')!r}, 'a') as f:
         marker = self.root / "survived"
         child = f"import time, pathlib; time.sleep(3); pathlib.Path({str(marker)!r}).write_text('x')"
         wrapper = self.fake(f"import subprocess, sys; subprocess.run([sys.executable, '-c', {child!r}])")
+        self.no_answer_wait()
         code, result = self.go(wrapper, "--session-minutes", "0.01")
         self.assertEqual(result["stopped"], "session-timeout")
         time.sleep(4)

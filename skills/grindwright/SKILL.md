@@ -9,7 +9,7 @@ metadata:
 
 Work on a project the way a grinding solo maker would. Films: [projects.md](references/projects.md); products, sites: [products.md](references/products.md). **Blocked is a state of one lane, never of the session.**
 
-Script: `scripts/grw.py` in this folder (Python 3.9+, standard library). Run it by full path, with `--state <folder>`
+Script: `scripts/grw.py` in this folder. Run it by full path, with `--state <folder>`
 when the state is not at `ai-docs/grind`. Every command prints JSON; exit 2 means a gate refused and says why. Fix the cause. Only `session end --force "<why>"` overrides a gate.
 
 No `profile.json` yet: [set up](references/profile.md#set-up) first. Read on demand: [other computers](references/machines.md), [saving tokens](references/tokens.md), [engine verification](references/engine-verify.md), [demo lane](references/demo.md), [game systems: tuning, versions, AI turns](references/game-systems.md).
@@ -56,7 +56,7 @@ Ask once a person is clearly needed; decide small reversible calls yourself and 
 
 ## Other sessions
 
-Others share the project: read [crew](references/crew.md) first. If `session check` returns `waiting_on`, say nothing can move until those decisions, and stop.
+Others share the project: read [crew](references/crew.md) first. If `session check` returns `waiting_on`, run `grw.py wait-answers` until it says step 2 or stop. On stop, say nothing can move until those decisions.
 
 ## Hard limits
 

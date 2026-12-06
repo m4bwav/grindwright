@@ -11,4 +11,4 @@ Long runs pay for every token again on each later turn. If tokenwright is instal
 - **Measure.** After a run, `tw.py score <transcript>` ranks the sinks. Fix the largest. A repeated sink becomes a rule in the project, not a note.
 - **Do not cut a check that prevents a retry.** A failed attempt costs more than the check.
 
-In a crew, a second session costs about as much as the first, so add one only if it has separate work. When all that is left waits on a person, stop: idle sessions spend real tokens.
+In a crew, a second session costs about as much as the first, so add one only if it has separate work. When all that is left waits on a person, wait for the answers with `wait-answers` (a blocked call costs one turn per 9 minutes), then stop: idle sessions spend real tokens.

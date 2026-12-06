@@ -100,6 +100,16 @@ def verdict(state, sid=None, env=None):
         return {"may_stop": True, "why": ["grw.py failed: " + (done.stderr or done.stdout)[:200]]}
 
 
+def answer_wait(state):
+    """Minutes a session may spend in grw.py wait-answers before it stops on human decisions alone. They come on top of
+    --session-minutes, so a session waiting within its allowance is not killed as hung; --max-hours still bounds it."""
+    try:
+        profile = json.loads((Path(state) / "profile.json").read_text(encoding="utf-8"))
+        return min(1440.0, max(0.0, float(profile.get("answer_wait_minutes", 120))))  # at most 24 hours
+    except (OSError, ValueError, TypeError, AttributeError):
+        return 120.0
+
+
 def resolve(command):
     """Windows installs claude as a .cmd wrapper, which CreateProcess cannot find by its bare name."""
     found = shutil.which(command[0])
@@ -209,7 +219,7 @@ def drive(args, sleep, clock):
         before = fingerprint(args.state, args.session_id)
         allowed = deadline - clock()
         if args.session_minutes:
-            allowed = min(allowed, args.session_minutes * 60)
+            allowed = min(allowed, (args.session_minutes + answer_wait(args.state)) * 60)
         began, began_at = clock(), grind_report.stamp()
         try:
             done = session(command + [prompt], args.cwd, allowed, env)
@@ -253,7 +263,7 @@ def main(argv=None):
     parser.add_argument("--cwd", default=None)
     parser.add_argument("--max-sessions", type=int, required=True)
     parser.add_argument("--max-hours", type=float, required=True)
-    parser.add_argument("--session-minutes", type=float, help="longest one session may run; --max-hours always applies")
+    parser.add_argument("--session-minutes", type=float, help="longest one session may run, plus the profile's answer_wait_minutes (default 120; at most 1440, 24 hours); --max-hours always applies")
     parser.add_argument("--limit-wait", type=int, default=1800, help="seconds to sleep on a usage limit")
     parser.add_argument("--max-waits", type=int, default=4)
     parser.add_argument("--require-text", help="text the session output must contain; use the continue prompt's file name (every session prints the start command), not the plugin name, which replies often omit")
