@@ -8,6 +8,8 @@ Status: 0.1.0. Unit tests pass. No live pilot yet, so it has not yet moved a rea
 
 ## Install
 
+New to this? Start with [Getting started](https://github.com/m4bwav/grindwright/wiki/Getting-Started). You need [Python 3.9+](https://github.com/m4bwav/grindwright/wiki/Install-Python) and [Git](https://github.com/m4bwav/grindwright/wiki/Install-Git); the [GitHub CLI](https://github.com/m4bwav/grindwright/wiki/Install-GitHub-CLI) is optional.
+
 In Claude Code:
 
     /plugin marketplace add m4bwav/grindwright
