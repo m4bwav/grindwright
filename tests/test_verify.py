@@ -11,6 +11,7 @@ import grw_work  # noqa: E402
 from test_crew import Base, FakeGh, issue  # noqa: E402
 
 COMMENT = "https://github.com/o/r/issues/1#issuecomment-555"
+SHOTS_LOOK = ("pr", "view", "9", "-R", "o/r", "--json", "body")
 
 
 class VerifyGh(FakeGh):
@@ -59,7 +60,7 @@ class VerifyBase(Base):
         path.write_text(json.dumps(profile), encoding="utf-8")
 
     def open_pr(self, *steps):
-        return self.run_grw("issue-pr", self.item, "--branch", "b", "--title", "Fix crash", "--why", "g", "--why-not", "r",
+        return self.run_grw("issue-pr", self.item, "--no-shots", "no visible change", "--branch", "b", "--title", "Fix crash", "--why", "g", "--why-not", "r",
                             "--evidence", "t", *(steps or self.steps))
 
     def row(self):
@@ -96,7 +97,7 @@ class Verify(VerifyBase):
 
     def test_no_steps_or_a_placeholder_opens_no_pr(self):
         for steps in ((), ("--verify", "TODO"), ("--verify", "Run it", "--verify", " n/a ")):
-            code, out = self.run_grw("issue-pr", self.item, "--branch", "b", "--title", "Fix crash", "--why", "g", "--why-not", "r",
+            code, out = self.run_grw("issue-pr", self.item, "--no-shots", "no visible change", "--branch", "b", "--title", "Fix crash", "--why", "g", "--why-not", "r",
                                      "--evidence", "t", *steps)
             self.assertEqual(code, 2, steps)
             self.assertIn("--verify", out["refused"][0])
@@ -111,7 +112,7 @@ class Verify(VerifyBase):
 
     def test_none_asks_for_no_steps_and_writes_none(self):
         self.where("none")
-        code, out = self.run_grw("issue-pr", self.item, "--branch", "b", "--title", "Fix crash", "--why", "g", "--why-not", "r", "--evidence", "t")
+        code, out = self.run_grw("issue-pr", self.item, "--no-shots", "no visible change", "--branch", "b", "--title", "Fix crash", "--why", "g", "--why-not", "r", "--evidence", "t")
         self.assertEqual((code, out["verify"]), (0, "none"))
         comment = self.fake.sent("issue", "comment")[-1]
         self.assertIn("Pull request for review: " + out["pr"], comment)
@@ -271,7 +272,7 @@ class ReadyNotDraft(VerifyBase):
 
     def setUp(self):
         super().setUp()
-        self.fake.pr_body = f"Closes #1\n\n{grw_work.MARKER}\n"  # opened early as a draft, outside issue-pr
+        self.fake.pr_body = f"Closes #1\n\n![menu](https://example.com/menu.gif)\n\n{grw_work.MARKER}\n"  # opened early as a draft, outside issue-pr
         self.fake.draft = True
 
     def verify(self, *more):
@@ -333,7 +334,7 @@ class NoIssue(VerifyBase):
     def setUp(self):
         super().setUp()
         self.loose = self.add("Tidy the shop code")
-        self.fake.pr_body = "## Summary\n\nTidied.\n"
+        self.fake.pr_body = "## Summary\n\nTidied.\n\n![shop](https://example.com/shop.gif)\n"
         self.fake.calls.clear()
         self.fake.stdin.clear()
 
@@ -351,14 +352,14 @@ class NoIssue(VerifyBase):
         self.assertEqual((code, out["written"]), (0, False))
         self.assertIn("no issue", out["why"])
         self.assertEqual(self.wait()[0], 0)
-        self.assertEqual(self.fake.calls, [])
+        self.assertEqual(self.fake.calls, [SHOTS_LOOK])  # no steps; only the look for pictures
         self.assertNotIn("verify", self.loose_row())
 
     def test_none_ignores_it_too(self):
         self.where("none")
         self.assertEqual(self.verify()[1]["written"], False)
         self.assertEqual(self.wait()[0], 0)
-        self.assertEqual(self.fake.calls, [])
+        self.assertEqual(self.fake.calls, [SHOTS_LOOK])  # no steps; only the look for pictures
 
     def test_pr_setting_writes_the_pr_body_and_no_comment(self):
         self.where("pr")
