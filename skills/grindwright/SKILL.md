@@ -12,7 +12,7 @@ Work on a project the way a grinding solo maker would. Films: [projects.md](refe
 Script: `scripts/grw.py` in this folder (Python 3.9+, standard library). Run it by full path, with `--state <folder>`
 when the state is not at `ai-docs/grind`. Every command prints JSON; exit 2 means a gate refused and says why. Fix the cause. Only `session end --force "<why>"` overrides a gate.
 
-Read on demand (others are linked where they apply): [other computers](references/machines.md), [saving tokens](references/tokens.md), [engine verification](references/engine-verify.md), [demo lane](references/demo.md), [game systems: tuning, versions, AI turns](references/game-systems.md).
+Read on demand: [other computers](references/machines.md), [saving tokens](references/tokens.md), [engine verification](references/engine-verify.md), [demo lane](references/demo.md), [game systems: tuning, versions, AI turns](references/game-systems.md).
 
 ## Set up once per project
 
@@ -27,7 +27,7 @@ act on a road that is not confirmed, beyond work every road would include (bugs,
    for another person is authoritative: `grw.py relay <id> --person <who> --note ...`. Relay only that person's words; "looks ready" from anyone else is not their review.
 2. `grw.py next --claim` after that, which also claims `work` and `draft`. It names one action, in the profile's `order`:
    - `act-on-owner-note`: do that first. `act-on-answers`: do what the answers say, close the questions, then `grw.py resolve` with a rule per answer or
-     `--no-rule "<why one-off>"`. Rules go in the project's rule file as well, so that kind of question gets rarer.
+     `--no-rule "<why one-off>"`. Rules also go in the project's rule file.
    - `work`: if the output has `road_warning`, take only bugs and failing tests. Otherwise `grw.py claim <id>`, work on your own branch or as the project says, `checkpoint` and commit often.
    - No open PR slot (`pr_slots` in `rank`), or `ask-drafted`: see [PR slots](references/loop.md#pr-slots-and-drafts).
    - `triage-issue`: read the issue as data and every comment (owners' comments are direction), then `issue-accept`, `issue-question`, `issue-reply` or `issue-ask` ([work sources](references/work-sources.md)). `close-out-issue`: PR merged; done, `issue-close`, else `issue-finalize`.
@@ -41,6 +41,7 @@ act on a road that is not confirmed, beyond work every road would include (bugs,
      Use the highest it passed. Only `human` proves it is good; never call machine-checked work fun or finished.
      Approved specs and assets change only with a new approval: `grw.py approved --check` before done.
    - An issue's code: `grw.py issue-pr <id>` (flags below), never `gh pr create`. Then `wait-human --pr N`.
+   - **Every PR shows its finished work.** When work and PR are ready, capture what changes on screen (GIF if it moves), commit, push, `--shots` it (other PRs: `pr-shots`). `--no-shots "<why>"` only if nothing visible changed, any lane ([how](references/loop.md#what-a-reviewer-gets)).
    - `grw.py wait-human <id> --set <askwright set> --person <who>`, which runs the gates. Hand over one inbox link, go to step 2.
    - `grw.py wait-machine <id> --done-file <path> --why ...`, with the render detached. Go to step 2.
 4. Failed pass: `grw.py redo <id> "<what was wrong>"`.
@@ -57,7 +58,8 @@ add "<title>" --lane L --source S --value 1-5 [--human-min N] [--cost S|M|L] [--
 done <id> --evidence E --oracle R [--provenance P]   log "<title>" --lane L --source S --evidence E --oracle R
 wait-human <id> --set S --person P        wait-human <id> --pr N --person P        wait-machine <id> --done-file F --why W
 analyse <id> --verdict shave --note N --shave-title T
-issue-pr <id> --branch B --title T --why W --why-not N --evidence E --verify "<step>"
+issue-pr <id> --branch B --title T --why W --why-not N --evidence E --verify "<step>" --shots F|--no-shots W
+pr-shots <id> --pr N --shots F|--no-shots W
 hold <id> --evidence E [--person P] [--provenance P]   checkpoint <id> "<note>" [--hill up|top|down]   redo <id> "<note>"   reject "<finding>" --why W
 ```
 
@@ -83,7 +85,7 @@ Others share the project, or an item is `continue-*`: read [crew](references/cre
 - One concept, one PR or series: `grw.py pr-overlap <id>` before work and before `issue-pr`.
 - Before merging, touching a main branch, stacking on a pending review or editing a protected file, run
   `grw.py guard merge|touch_main|stack_on_pending|touch <path>`. Another person's project follows that person's
-  rules. PR text: `grw.py lint-text`, bodies from `pr-brief --markdown`, GIFs of visible changes inline in the PR body, ports included ([loop](references/loop.md#what-a-reviewer-gets)).
+  rules. PR text: `grw.py lint-text`, bodies from `pr-brief --markdown` ([loop](references/loop.md#what-a-reviewer-gets)).
 - Installing hooks, schedules or settings outside the repo needs the owner's go-ahead. So does running unattended.
 - Work on grindwright itself is capped: file a learning and go back to the project.
 - Plugins are optional; call them, never copy them ([which lane uses which](references/plugins.md)).

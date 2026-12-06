@@ -1377,6 +1377,7 @@ def cmd_wait_human(store, args):
         raise Refused(failures)
     if args.pr:
         grw_work.review_steps(store, items, item, getattr(args, "steps_hold", None), pr=args.pr)
+        grw_work.shots_owed(store, item, grw_work.pr_repo_of(store, item), args.pr)
     item.update({"state": "waiting-on-human", "person": person, "waits_for": args.why or (f"review of PR {args.pr}" if args.pr else "answers on the askwright set")})
     if args.set:
         item["set"] = str(args.set)

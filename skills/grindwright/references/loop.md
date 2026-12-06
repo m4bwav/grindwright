@@ -59,6 +59,22 @@ checked) must exist and be newer than the first claim of this round of work (a h
 again does not age the shots; `redo` starts a new round), so an old picture or a typo cannot pass as new evidence;
 `--allow-stale "<why>"` keeps them and records the reason.
 
+**Every PR shows its finished work, whatever its lane.** The pictures are taken last: once the work is finished and
+the PR is ready for review, after the last change, so they show what the reviewer is asked to merge. Code counts when
+it changes what a person sees: UI scale, layout, text, menus, a behaviour in play. Capture it (a route in
+[engine-verify](engine-verify.md), a browser screenshot, a scripted capture), commit the files under
+`pr-media/<item>/`, push, then:
+
+- `issue-pr ... --shots <files>` writes them inline in a `Screenshots` section of the PR body, linked to the pushed
+  commit. It refuses a file that is not on the pushed branch (its link would show nothing) and one committed before
+  the branch's last change outside `pr-media/` (it shows an earlier state). `--allow-stale "<why>"` keeps them.
+- Any other PR, or new pictures after a review fix: `pr-shots <id> --pr N --shots <files>` replaces that section in place.
+- `--no-shots "<why>"` only when nothing a person sees changed (a refactor, tests, docs, CI). The PR shows the reason.
+  "The editor is not open on this worktree" is a reason to open one, not to skip; if no capture route works, the
+  reason says which ones were tried.
+- `issue-pr` refuses without one of the two. `wait-human --pr N` and `--ready` refuse a PR whose body has no picture
+  and no `Screenshots` section, so a PR opened another way is caught before a person is asked to look.
+
 Art lane: before generating or buying an asset, search the packs the project already owns with [AssetCat](https://github.com/digitalhobbit/assetcat) (MIT, local; `assetcat search --meaning "wooden door" --json`): 17 of 25 right hits in the top 5 on 16 px tiles, weak on characters, so look at the top 10.
 
 An art PR with no art on its page is not reviewable. The pictures go **in the PR body itself**, inline, not only
