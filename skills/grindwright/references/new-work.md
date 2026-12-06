@@ -46,6 +46,7 @@ sessions and checks.
 | Owner review comment on an agent PR (`pr-sync`) | `review_of` | owner-driven |
 | Merge conflict on an open agent PR (`pr-sync`) | `conflict_of` | owner-driven (repair of open work) |
 | Stale picture links on an open agent PR (`pr-sync`) | `images_of` | owner-driven (repair of open work) |
+| Open agent PR with no picture and no Screenshots section (`pr-sync`) | `shots_of` | owner-driven (repair of open work) |
 | Agent PR with failing checks, no owner comment | `repair_of` (`add --repair-of N`) | owner-driven (repair of open work) |
 | Agent PR merged, issue to close or finalize | `closeout` | owner-driven |
 | Issue or proposal an owner green-lit | `greenlit_by` | owner-driven |

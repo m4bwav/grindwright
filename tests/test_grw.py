@@ -580,9 +580,14 @@ class Proof(Base):
                        "--shots", "new.png,https://example.com/x.gif")
         self.assertEqual(got["state"], "drafted")
 
-    def test_no_shots_needs_a_reason_and_code_needs_none(self):
+    def test_a_visible_lane_cannot_skip_shots_and_code_needs_none(self):
         art = self.add("card", 3, 0, "art")
-        self.grw("hold", art, "--person", "alex", "--evidence", "e", "--provenance", "p", "--no-shots", "audio-only change to the card's sound")
+        got = self.grw("hold", art, "--person", "alex", "--evidence", "e", "--provenance", "p", "--no-shots", "audio-only change", expect=2)
+        self.assertIn("refused on the visible lane 'art'", got["refused"][0])
+        self.assertIn("askwright", got["refused"][0])
+        self.assertIn("lane=<lane>", got["refused"][0])  # a change that truly shows nothing moves to its own lane
+        got = self.grw("hold", art, "--person", "alex", "--evidence", "e", "--provenance", "p", expect=2)
+        self.assertIn("wait-human " + art + " --set", got["refused"][1])
         code = self.add("parser", 3, 0)
         self.grw("done", code, "--evidence", "green", "--oracle", "tests")
 

@@ -90,7 +90,7 @@ META_SHARE_CAP = 0.1
 ORACLES = ("none", "compile", "tests", "boot", "scripted-play", "snapshot", "human")
 ASSET_KINDS = ("art", "animation", "sound", "music", "video", "model", "voice")
 # Lanes whose changes a reviewer sees: their PRs, issues and PR comments carry screenshots. A lane may set "visible".
-VISIBLE_KINDS = ("art", "animation", "video", "model", "juice", "edit", "ui", "feel", "marketing", "demo")
+VISIBLE_KINDS = grw_work.VISIBLE_KINDS
 CONFIDENCE = {"low": 0.7, "medium": 0.85, "high": 1.0}
 # Within one priority tier, plain work goes first: small and sure beats large and murky at equal value.
 PLAINNESS = {"S": 1.15, "M": 1.0, "L": 0.85}
@@ -994,8 +994,19 @@ def brief_sync(store, report):
     return out
 
 
+# What to do for each action lives in references/actions.md, read only when that action comes up; SKILL.md stays small.
+ACTIONS_DOC = "references/actions.md"
+ACTION_SECTIONS = {"act-on-owner-note": "act-on-owner-note", "act-on-answers": "act-on-answers", "ask-drafted": "ask-drafted",
+                   "triage-issue": "triage-issue", "close-out-issue": "close-out-issue", "analyse": "analyse",
+                   "change-route": "change-route", "discover": "discover", "survey": "survey", "stop": "stop",
+                   "continue-stale": "continue", "continue-handoff": "continue"}
+
+
 def cmd_next(store, args):
     answer = cut(next_answer(store, args))
+    top = answer.get("next")
+    if isinstance(top, dict) and top.get("action") in ACTION_SECTIONS:
+        top["read"] = f"{ACTIONS_DOC}#{ACTION_SECTIONS[top['action']]}"
     stuck = unreadable_pages(store)
     if stuck:
         answer["warning"] = ASK_MISSING + " (" + ", ".join(stuck) + ")"
@@ -1380,6 +1391,7 @@ def cmd_wait_human(store, args):
         raise Refused(failures)
     if args.pr:
         grw_work.review_steps(store, items, item, getattr(args, "steps_hold", None), pr=args.pr)
+        grw_work.shots_owed(store, item, grw_work.pr_repo_of(store, item), args.pr)
     item.update({"state": "waiting-on-human", "person": person, "waits_for": args.why or (f"review of PR {args.pr}" if args.pr else "answers on the askwright set")})
     if args.set:
         item["set"] = str(args.set)
@@ -1593,8 +1605,7 @@ def cmd_redo(store, args):
 
 
 def visible(profile, item):
-    lane = lane_of(profile, item)
-    return bool(lane["visible"]) if "visible" in lane else lane.get("kind") in VISIBLE_KINDS
+    return grw_work.visible(profile, item)
 
 
 def check_shots(store, item, files, allow):
@@ -1625,11 +1636,15 @@ def shots(store, item, args):
     if files:
         check_shots(store, item, [f.strip() for f in files], getattr(args, "allow_stale", None))
         item["shots"] = sorted(set(item.get("shots", [])) | {f.strip() for f in files})
+    seen = visible(store.profile(), item)
+    if reason and seen:
+        raise Refused([grw_work.no_shots_refusal(item)])
     if reason:
         item["no_shots"] = reason
-    if visible(store.profile(), item) and not item.get("shots") and not item.get("no_shots"):
+    if seen and not item.get("shots"):
         raise Refused(["a visible change needs screenshots in its PR, issue or comment: pass --shots <files> "
-                       "(prefer an animated GIF of the graphics or gameplay; before/after stills otherwise) or --no-shots \"<why>\" (see loop.md, Screenshots)"])
+                       "(prefer an animated GIF of the graphics or gameplay; before/after stills otherwise)",
+                       f"cannot capture them: ask the owner how on askwright (grw.py wait-human {item.get('id', '<id>')} --set <set> --person <who>)"])
     if item.get("shots") and visible(store.profile(), item) and not any(str(f).lower().endswith(".gif") for f in item["shots"]):
         item["shots_hint"] = "no animated GIF: PRs prefer a GIF of the graphics or gameplay in motion (loop.md, What a reviewer gets)"
     else:

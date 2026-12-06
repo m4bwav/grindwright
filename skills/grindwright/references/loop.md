@@ -59,6 +59,38 @@ checked) must exist and be newer than the first claim of this round of work (a h
 again does not age the shots; `redo` starts a new round), so an old picture or a typo cannot pass as new evidence;
 `--allow-stale "<why>"` keeps them and records the reason.
 
+**Every PR shows its finished work, whatever its lane.** The pictures are taken last: once the work is finished and
+the PR is ready for review, after the last change, so they show what the reviewer is asked to merge. Code counts when
+it changes what a person sees: UI scale, layout, text, menus, a behaviour in play. Capture it (a route in
+[engine-verify](engine-verify.md), a browser screenshot, a scripted capture), commit the files under
+`pr-media/<item>/`, push, then:
+
+- `issue-pr ... --shots <files>` writes them inline in a `Screenshots` section of the PR body, linked to the pushed
+  commit. It refuses a file that is not on the pushed branch (its link would show nothing) and one committed before
+  the branch's last change outside `pr-media/` (it shows an earlier state). `--allow-stale "<why>"` keeps them.
+- Any other PR, or new pictures after a review fix: `pr-shots <id> --pr N --shots <files>` replaces that section in place.
+- No pictures yet: `issue-pr` without `--shots` opens the PR as a **draft** with a `Screenshots: owed` section. The item
+  stays with the agent, no person is asked to look, and the verification steps are held. `pr-shots --shots` then marks
+  the PR ready for review, writes the held steps, and names the `wait-human --pr N` that follows. A repository without
+  draft pull requests gets an open PR that is held back from review the same way.
+- Cannot capture after trying the routes above: ask the owner how on askwright (`wait-human <id> --set <set>`), with
+  what was tried as background. The PR stays a draft. "The editor is not open on this worktree" is a reason to open
+  one, not to ask.
+- `--no-shots "<why>"` only on a lane that is not visible, when nothing a person sees changed (a refactor, tests, docs,
+  CI). The PR shows the reason. On a visible lane (art, animation, UI, video, juice and the other visible kinds) it is
+  refused, in `done`, `hold` and `log` too. A change there that truly shows nothing belongs in another lane:
+  `grw.py set <id> lane=<lane>`.
+- `wait-human --pr N` and `--ready` refuse a PR whose body has no picture and no `Screenshots` reason, so a PR opened
+  another way is caught before a person is asked to look.
+- PRs already waiting on review: `pr-sync` files one small ready item (`shots_of`, value 3, `work.prs.shots_value`)
+  for each open agent PR whose body shows neither, and turns that PR back into a draft (`gh pr ready --undo`); a PR
+  already a draft for another reason, such as an askwright hold, is left as it is. `pr-shots` finishes the item and
+  marks the PR ready again. `work.prs.shots: false` turns this off.
+
+### Pictures that no longer load
+
+`pr-sync` also checks every image link in an open agent PR's body and in the agent's own comments on it. A link is stale when it is a `raw.githubusercontent.com` link to a private repository (it 404s in the browser) or its file is gone at that ref (a deleted branch). Each PR with stale links becomes one small ready item (`images_of`, value 3, `work.prs.images_value`; `work.prs.images: false` turns the check off). Work it with `grw.py pr-images N --fix`: the agent's PR body is relinked in place, and for each agent comment a new comment shows the pictures again, linking the earlier one. New links are `github.com/O/R/blob/<sha>/PATH?raw=true`, pinned to a commit so a later branch delete cannot break them. Files no longer in any ref are listed, not relinked. Comments by people are never touched.
+
 Art lane: before generating or buying an asset, search the packs the project already owns with [AssetCat](https://github.com/digitalhobbit/assetcat) (MIT, local; `assetcat search --meaning "wooden door" --json`): 17 of 25 right hits in the top 5 on 16 px tiles, weak on characters, so look at the top 10.
 
 An art PR with no art on its page is not reviewable. The pictures go **in the PR body itself**, inline, not only
@@ -107,15 +139,9 @@ Build notes, outside players and early compliance: Hill-Whittall, Indie Game Dev
 
 Film and video projects use other lanes and another ladder: [projects.md](projects.md).
 
-## Discover and survey
+## Discover, survey, stop and PR slots
 
-- `discover`: nothing selectable. Run `grw.py discover`, then really test and balance the game and look for gaps.
-  Markers miss dead data: check data rows (events, cards) have code behind them and their own feel. Search docs and data before calling something missing. Add only items with a real `--source`. No busywork. A finding not worth an item: `grw.py reject "<finding>" --why ...`. Work already finished: `grw.py log "<title>" --lane ... --source ... --evidence ... --oracle ...`.
-- `survey`: an unmet milestone of a confirmed road has no open work and no survey this window (a session or a crew's shared hours), even if earlier items are done. Survey the game against it (play, read its design docs), `add` an item per gap with `--road <id>`, then `grw.py surveyed <id>` (`--why` saying what you checked when nothing is missing), or set `"met": true` in `road.json` with the evidence. The run does not stop until each is done.
-- `stop`: nothing selectable after discovery. Before stopping, mine its `ticket_sources`, and file the best few with `grw.py ticket "<title>" --type feature --propose --body "<why, scope, risk>"` (labelled `proposal` until green-lit, limit `work.proposals.open`, default 3). Stacking is fine where the guard allows (`--series`). If only human decisions are left, run `grw.py wait-answers` first ([crew](crew.md#saying-there-is-nothing-to-do)). Then say so.
-## PR slots and drafts
-
-- No open PR slot (the cap minus this account's open PRs on GitHub, `pr_slots` in `rank`): code work is deferred, not drafted. Work on PR conflicts, owner comments, answers and triage instead. `ask-drafted`: an older draft and a free slot; check the draft still makes sense and use `wait-human`.
+Moved to [actions.md](actions.md), with the rest of what to do for each action `next` names.
 
 ## Approved files
 

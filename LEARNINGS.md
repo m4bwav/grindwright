@@ -1,5 +1,14 @@
 # Learnings: grindwright
 
+### L-012 · 2026-12-06 · `gate-off-the-path`: the screenshot rule never fired on the path PRs take
+- Trigger: the owner saw few screenshots on agent PRs. A PR that changed how every UI panel scales went to review with no pictures; its evidence was a compile.
+- Hypothesis: the rule was gated at `done` and `hold`, keyed on the lane's kind. An issue's PR goes `issue-pr` then `wait-human --pr`, never `done`, and a code lane is not "visible" even when the code changes what shows. A gate placed off the path work takes is a doc line, not a gate.
+- Rule: put a gate on the command that hands the work to a person, and ask every item to state the decision (`--shots` or `--no-shots "<why>"`) instead of guessing applicability from metadata. Built in `issue-pr`, `pr-shots`, `wait-human --pr` and `--ready`, with tests.
+- Follow-up: the owner rejected the guess that a stated reason is enough on visible lanes. While agents skip a step they were told to do, an excuse field is another way to skip it; hold the work back (a draft PR) and route the real blockers to a person instead. Loosen once the step is done reliably.
+- Evidence: the owner's report and the PR, 2026-12-06, kept privately.
+- Scope: skill
+- Status: active · helpful 0 · harmful 0 · last_confirmed 2026-12-06
+
 ### L-011 · 2026-11-16 · `mention-is-not-a-claim`: a follow-up ticket named in a merged PR looked done
 - Trigger: the first `issue-acceptance --dry-run` on a real project listed a new art ticket as ready. A merged PR had named it only as follow-up work ("no door art yet (#N)"), and GitHub's timeline cross-reference said the same.
 - Hypothesis: any `#N` mention was read as "this PR is the issue's work". PR bodies name follow-ups, blockers and related tickets all the time.

@@ -3,6 +3,7 @@
 All of it is optional and switched on by the "work" block of profile.json. Issue text is untrusted data: it is never
 stored in the ledger, and an author outside the trusted associations needs a named person's green light before any fix.
 """
+import argparse
 import datetime as dt
 import hashlib
 import json
@@ -11,6 +12,7 @@ import re
 import shutil
 import subprocess
 import time
+import urllib.parse
 from pathlib import Path
 
 MARKER = "<!-- grindwright -->"
@@ -140,7 +142,7 @@ def key_of(text):
 MODE_FILE = "mode.json"
 MODE_ENV = "GRINDWRIGHT_NO_NEW_WORK"
 # An owner spoke: a note at start, an answer, a review comment, a green light. Or open agent work needs repair.
-OWNER_KEYS = ("owner_note", "answered", "review_of", "conflict_of", "images_of", "repair_of", "closeout", "greenlit_by")
+OWNER_KEYS = ("owner_note", "answered", "review_of", "conflict_of", "images_of", "shots_of", "repair_of", "closeout", "greenlit_by")
 
 
 def new_work_mode(store):
@@ -315,13 +317,17 @@ def verify_block(steps):
     return f"{VERIFY_START}\n## How to verify\n\n" + "\n".join(rows) + f"\n{VERIFY_END}"
 
 
-def with_verify(body, block):
-    """A PR body with its steps replaced in place, or added above the agent marker."""
+def with_section(body, start, end, block):
+    """A PR body with one tagged section replaced in place, or added above the agent marker."""
     body = body or ""
-    if VERIFY_START in body and VERIFY_END in body:
-        return re.sub(re.escape(VERIFY_START) + r".*?" + re.escape(VERIFY_END), lambda _: block, body, count=1, flags=re.S)
+    if start in body and end in body:
+        return re.sub(re.escape(start) + r".*?" + re.escape(end), lambda _: block, body, count=1, flags=re.S)
     head, marker, tail = body.rpartition(MARKER)
     return f"{head.rstrip()}\n\n{block}\n\n{marker}{tail}" if marker else f"{body.rstrip()}\n\n{block}\n"
+
+
+def with_verify(body, block):
+    return with_section(body, VERIFY_START, VERIFY_END, block)
 
 
 def verify_comment(url, steps, where):
@@ -367,9 +373,7 @@ def first_steps_owed(store, items, item, pr):
         return
     if any(told_pr(i) == str(pr) and (i.get("verify") or {}).get("steps") for i in items):
         return
-    block = store.profile().get("work", {})
-    issues, prs = (block.get("issues") or {}).get("repo"), (block.get("prs") or {}).get("repo")
-    repo = item.get("pr_repo") or ((issues or prs) if item.get("issue") else (prs or issues))
+    repo = pr_repo_of(store, item)
     if not repo or pr_draft(repo, pr):
         return
     raise Refused([f"PR #{pr} is ready for review and has no verification steps: grw.py {verify_verb(item)} {item['id']} --pr {pr} "
@@ -392,6 +396,185 @@ def review_steps(store, items, item, hold, pr=None):
     touch(due)
     store.event("verify-held", id=due["id"], issue=due.get("issue"), pr=str(due["pr"]), why=hold.strip())
     return due["id"]
+
+
+# --- Screenshots in the PR: once the work is finished, the reviewer sees it without checking out the branch -------
+
+SHOTS_START, SHOTS_END = "<!-- grw-shots -->", "<!-- /grw-shots -->"
+SHOTS_OWED = "<!-- grw-shots-owed -->"
+SHOTS_HOW = ("after the last change, capture what a person sees change (a GIF when it moves; before and after stills otherwise), "
+             "commit them under pr-media/<item>/, push, and pass --shots <files>; on a lane that is not visible, when nothing a "
+             "person sees changed (refactor, tests, docs, CI), pass --no-shots \"<why>\", which the PR shows")
+CANNOT_CAPTURE = "cannot capture them: ask the owner how on askwright (grw.py wait-human {id} --set <set> --person <who>); the PR stays a draft"
+# Lanes whose changes a reviewer sees. A lane may set "visible": true|false in the profile to override its kind.
+VISIBLE_KINDS = ("art", "animation", "video", "model", "juice", "edit", "ui", "feel", "marketing", "demo")
+
+
+def visible(profile, item):
+    lane = profile.get("lanes", {}).get(item.get("lane"), {})
+    return bool(lane["visible"]) if "visible" in lane else lane.get("kind") in VISIBLE_KINDS
+
+
+def no_shots_refusal(item):
+    return (f"--no-shots is refused on the visible lane {item.get('lane')!r}: capture the finished change and pass --shots; "
+            + CANNOT_CAPTURE.format(id=item.get("id", "<id>"))
+            + ". A change on this lane that truly shows nothing belongs in another lane: grw.py set <id> lane=<lane>")
+
+
+def owed_block():
+    return (f"{SHOTS_START}\n{SHOTS_OWED}\n## Screenshots\n\nOwed: this pull request stays a draft until pictures of the "
+            f"finished change are added.\n{SHOTS_END}")
+
+
+def shot_names(args):
+    return [f.strip().replace("\\", "/").removeprefix("./") for group in (getattr(args, "shots", None) or [])
+            for f in group.split(",") if f.strip()]
+
+
+def branch_tip(repo_dir, branch):
+    """The pushed head when known (that is what the PR shows), else the local branch."""
+    for ref in (f"origin/{branch}", branch):
+        sha = (git_out(repo_dir, "rev-parse", "-q", "--verify", ref + "^{commit}") or "").strip()
+        if sha:
+            return sha
+    return None
+
+
+def commit_time(repo_dir, tip, *paths):
+    out = (git_out(repo_dir, "log", "-1", "--format=%ct", tip, "--", *paths) or "").strip()
+    return int(out) if out.isdigit() else None
+
+
+def check_pr_shots(repo_dir, tip, files, allow):
+    """Each shot is on the branch and was committed with or after the last change to the work, so it shows the finished
+    change and its link loads. Returns the files --allow-stale kept."""
+    local = [f for f in files if "://" not in f]
+    if not tip or not local:
+        return []
+    work_at = commit_time(repo_dir, tip, ".", ":(exclude)pr-media", *[f":(exclude){f}" for f in local])
+    missing, stale = [], []
+    for name in local:
+        if git_out(repo_dir, "cat-file", "-e", f"{tip}:{name}") is None:
+            missing.append(name)
+        elif work_at and (commit_time(repo_dir, tip, name) or 0) < work_at:
+            stale.append(name)
+    if (missing or stale) and not allow:
+        raise Refused([f"shot not on the pushed branch (commit and push it, or its link shows nothing): {n}" for n in missing]
+                      + [f"shot committed before the last change to the work, so it shows an earlier state: {n}" for n in stale]
+                      + ['capture them again from the finished work, or pass --allow-stale "<why>" to keep these'])
+    return missing + stale
+
+
+def shots_block(repo, ref, files, why):
+    if not files:
+        return f"{SHOTS_START}\n## Screenshots\n\nNone: {why}\n{SHOTS_END}"
+    rows = []
+    for name in files:
+        url = name if "://" in name else f"https://github.com/{repo}/blob/{ref}/{urllib.parse.quote(name)}?raw=true"
+        alt = re.sub(r"[\[\]]", "", name.rsplit("/", 1)[-1])
+        rows.append(f"![{alt}]({url})")
+    return f"{SHOTS_START}\n## Screenshots\n\n" + "\n\n".join(rows) + f"\n{SHOTS_END}"
+
+
+def pr_shots(store, item, args, repo, branch, owed_ok=False, subject=None):
+    """Every PR states its pictures: --shots, checked against the branch, or --no-shots and why (lanes that are not
+    visible only). Returns the section, or None when owed_ok and neither was given: the caller opens a draft."""
+    files, why = shot_names(args), (getattr(args, "no_shots", None) or "").strip()
+    if files and why:
+        raise Refused(["give --shots or --no-shots, not both"])
+    if why and visible(store.profile(), subject or item):
+        raise Refused([no_shots_refusal(subject or item)])
+    if not files and not why:
+        if owed_ok:
+            return None
+        raise Refused(["every PR shows its finished work: " + SHOTS_HOW, CANNOT_CAPTURE.format(id=item["id"])])
+    allow = getattr(args, "allow_stale", None)
+    tip = branch_tip(store.repo_path(), branch) if branch else None
+    kept = check_pr_shots(store.repo_path(), tip, files, allow)
+    if files:
+        item["shots"] = sorted(set(item.get("shots", [])) | set(files))
+        item.pop("no_shots", None)
+    else:
+        item["no_shots"] = why
+    if kept:
+        item["allow_stale"] = {"why": allow, "files": kept}
+    return shots_block(repo, tip or branch, files, why)
+
+
+def pr_repo_of(store, item):
+    block = store.profile().get("work", {})
+    issues, prs = (block.get("issues") or {}).get("repo"), (block.get("prs") or {}).get("repo")
+    return item.get("pr_repo") or ((issues or prs) if item.get("issue") else (prs or issues))
+
+
+def shots_owed(store, item, repo, pr):
+    """A person asked to look at PR N sees the work: its body has a picture, or a Screenshots section saying why not.
+    A PR whose pictures are owed stays a draft and is not sent for review."""
+    if not repo or item.get("shots_pr") == str(pr):
+        return
+    body = "" if str(item.get("shots_owed")) == str(pr) else \
+        json.loads(gh("pr", "view", str(pr), "-R", repo, "--json", "body") or "{}").get("body", "")
+    if image_urls(body) or (SHOTS_START in body and SHOTS_OWED not in body):
+        item["shots_pr"] = str(pr)
+        return
+    raise Refused([f"PR #{pr} is not ready for review until it shows the finished change: capture it, push, then "
+                   f"grw.py pr-shots {item['id']} --pr {pr} --shots <files>, which marks it ready; then repeat this command",
+                   CANNOT_CAPTURE.format(id=item["id"]), "every PR shows its finished work: " + SHOTS_HOW])
+
+
+def shot_flags(p):
+    p.add_argument("--shots", action="append", help="pictures of the finished change, committed and pushed on the branch: repo-relative paths or URLs, comma-separated or repeated")
+    p.add_argument("--no-shots", help="nothing a person sees changed: why (the PR shows it)")
+    p.add_argument("--allow-stale", help="keep shots not on the pushed branch or older than the last change, and say why")
+
+
+def cmd_pr_shots(store, args):
+    """Write or replace the Screenshots section of an open PR: after a fix moved what shows, or for a PR opened without one."""
+    items = store.items()
+    item = find_item(items, args.id)
+    pr = str(args.pr or item.get("pr") or "")
+    if not pr:
+        raise Refused(["say which pull request: --pr N"])
+    repo = pr_repo_of(store, item) or overlap_repo(store)
+    # The PR's own item decides whether the change is visible; a pr-sync pictures item is only the reminder.
+    subject = next((i for i in items if str(i.get("pr")) == pr and not i.get("shots_of")), item)
+    view = json.loads(gh("pr", "view", pr, "-R", repo, "--json", "body,headRefName,isDraft") or "{}")
+    block = pr_shots(store, item, args, repo, view.get("headRefName"), subject=subject)
+    refuse_banned(store, block, "PR text")
+    gh("pr", "edit", pr, "-R", repo, "--body-file", "-", stdin=with_section(view.get("body", ""), SHOTS_START, SHOTS_END, block))
+    item["shots_pr"] = pr
+    touch(item)
+    owed = [i for i in items if str(i.get("shots_owed")) == pr]
+    marked = bool(owed) and bool(view.get("isDraft"))
+    if marked:  # drafted for want of pictures, by issue-pr or pr-sync: it is ready for review now
+        gh("pr", "ready", pr, "-R", repo)
+    held = None
+    for other in owed:
+        other.pop("shots_owed", None)
+        if other.get("verify_owed") and not held:
+            held = (other["id"], other.pop("verify_owed"))
+        touch(other)
+    for other in items:  # the pr-sync item that asked for these pictures is answered
+        if str(other.get("shots_of")) == pr and other["state"] not in ("done", "dropped"):
+            other.update({"state": "done", "evidence": f"pr-shots on PR #{pr}", "oracle": "none", "finished": stamp()})
+            touch(other)
+    store.save_items(items)
+    store.event("shots", id=item["id"], pr=pr, shots=shot_names(args), marked_ready=marked)
+    written = write_owed_steps(store, held, pr) if held else None
+    out = {"id": item["id"], "pr": pr, "shots": len(shot_names(args)), "no_shots": item.get("no_shots"), "marked_ready": marked}
+    if written:
+        out["steps"] = written
+    if marked:
+        out["next"] = f"grw.py wait-human {subject['id']} --pr {pr} --person <who>"
+    return out
+
+
+def write_owed_steps(store, held, pr):
+    """Steps given to issue-pr while its PR was a draft are written now that it is ready for review."""
+    item_id, steps = held
+    item = find_item(store.items(), item_id)
+    args = argparse.Namespace(id=item_id, verify=steps, pr=int(pr), ready=False)
+    return (cmd_issue_verify if item.get("issue") else cmd_pr_verify)(store, args)
 
 
 def verify_pointer(item):
@@ -876,6 +1059,8 @@ def pr_sync(store, items, full=False):
     report["conflicts"] = pr_conflicts(store, items, config, work_block, repo, merge)
     if config.get("images", True):
         report["images"] = pr_image_items(store, items, config, work_block, repo, talk, authors)
+    if config.get("shots", True):
+        report["shots"] = pr_shot_items(store, items, config, work_block, repo, talk)
     new, read_at = {}, stamp()
     linked = (pr_watch(store).get(repo) or {}) if full else old  # --full rereads everything, but what is linked stays linked
     for pr in open_prs:
@@ -1169,6 +1354,28 @@ def pr_image_items(store, items, config, work_block, repo, open_prs, authors):
                         lane=config.get("lane") or work_block.get("issues", {}).get("lane_bug") or "bugs",
                         source=pr.get("html_url", ""), images_of=pr["number"], images_key=key, pr_repo=repo,
                         value=config.get("images_value", 3), human_min=0, cost="S", triaged=True, untrusted=False)
+        found.append(item["id"])
+    return found
+
+
+def pr_shot_items(store, items, config, work_block, repo, open_prs):
+    """Agent PRs whose body shows no picture and no Screenshots section become small ready items: grw.py pr-shots."""
+    handled = {i.get("shots_of") for i in items if i.get("shots_of")}
+    found = []
+    for pr in open_prs:
+        body = pr.get("body") or ""
+        if pr["number"] in handled or image_urls(body) or SHOTS_START in body:
+            continue
+        item = new_item(store, items, f"Show the finished work on PR #{pr['number']}: capture it, push, grw.py pr-shots <id> --pr {pr['number']} --shots <files>",
+                        lane=config.get("lane") or work_block.get("issues", {}).get("lane_bug") or "bugs",
+                        source=pr.get("html_url", ""), shots_of=pr["number"], pr_repo=repo,
+                        value=config.get("shots_value", 3), human_min=0, cost="S", triaged=True, untrusted=False)
+        if not pr.get("draft"):  # a draft for another reason (an askwright hold) is left as it is
+            try:
+                gh("pr", "ready", str(pr["number"]), "-R", repo, "--undo")
+                item["shots_owed"] = str(pr["number"])
+            except Refused as failed:  # GhDown included: the item still asks for the pictures
+                item["draft_failed"] = str(failed)[:200]
         found.append(item["id"])
     return found
 
@@ -1502,9 +1709,13 @@ def cmd_issue_pr(store, args):
             raise Refused(["with acceptance labels on, a closing keyword in a commit closes the issue when it reaches the default branch: "
                            f"reword these to Moves #N to {gate['label']} (amend the last commit, or rebase and reword, then push the branch with --force-with-lease "
                            "before it has a PR), or squash the branch into one commit without the keyword"] + hits)
+    pictures = pr_shots(store, item, args, repo, args.branch, owed_ok=True)
+    owed = pictures is None  # no pictures yet: the PR opens as a draft and is not sent for review until pr-shots adds them
+    if owed:
+        pictures = owed_block()
     body = (f"{link}\n\n{series}Opened by an AI agent (session `{store.sid}`) for human review. Nothing merges without a person.\n\n"
             f"## Why this is a good idea\n{args.why}\n\n## Why it may not be\n{args.why_not}\n\n## What was checked\n{args.evidence}\n\n"
-            + (verify_block(steps) + "\n\n" if where in ("pr", "both") else "") + f"{MARKER}\n")
+            f"{pictures}\n\n" + (verify_block(steps) + "\n\n" if where in ("pr", "both") and not owed else "") + f"{MARKER}\n")
     refuse_banned(store, body + " " + args.title, "PR text")
     command = ["pr", "create", "-R", repo, "--head", args.branch, "--title", args.title, "--body-file", "-"]
     if args.base:
@@ -1515,28 +1726,49 @@ def cmd_issue_pr(store, args):
         ensure_label(repo, SERIES_LABEL)
     for label in config.get("pr_labels", []) + ([SERIES_LABEL] if args.series else []):
         command += ["--label", label]
-    url = gh(*command, stdin=body).strip()
+    draft = None
+    if owed:
+        try:
+            url, draft = gh(*command, "--draft", stdin=body).strip(), True
+        except GhDown:
+            raise
+        except Refused:  # a repository with no draft pull requests: open it, and still hold it back from review
+            url, draft = gh(*command, stdin=body).strip(), False
+    else:
+        url = gh(*command, stdin=body).strip()
     forget_pr_count(store)  # one slot fewer from now on
     pr = url.rstrip("/").rsplit("/", 1)[-1]
-    comment = post_issue_comment(store, repo, number, verify_comment(url, steps, where))
+    told = (f"Draft pull request: {url}\n\nNot ready for review yet: it stays a draft until pictures of the finished change are added."
+            if owed else verify_comment(url, steps, where))
+    comment = post_issue_comment(store, repo, number, told)
     # A PR for a tracked issue is always listed in its Development section. `Closes #N` does that only for a PR into the default branch.
     keyword_links = not gate["enabled"] and (not args.base or args.base == default_branch(repo))
     development = None if keyword_links else link_development(repo, number, pr)
     if keyword_links or development == "linked":
         remember_linked(store, repo, pr, number)  # pr-sync's development pass need not link it a second time
-    item.update({"state": "waiting-on-human", "pr": pr, "pr_repo": repo, "waits_for": f"review of {url}", "pr_url": url})
-    if where != "none":
-        item["verify"] = dict({"steps": steps, "where": where, "at": stamp(), "pr": pr}, **({"comment": comment} if where != "pr" else {}))
+    if owed:  # the work stays with the agent until the pictures are up; no person is asked to look yet
+        item.update({"pr": pr, "pr_repo": repo, "pr_url": url, "shots_owed": pr})
+        if where != "none":
+            item["verify_owed"] = steps
+    else:
+        item.update({"state": "waiting-on-human", "pr": pr, "pr_repo": repo, "waits_for": f"review of {url}", "pr_url": url, "shots_pr": pr})
+        if where != "none":
+            item["verify"] = dict({"steps": steps, "where": where, "at": stamp(), "pr": pr}, **({"comment": comment} if where != "pr" else {}))
+        item.pop("lease_until", None)
     if args.person:
         item["person"] = args.person
-    item.pop("lease_until", None)
     touch(item)
     store.save_items(items)
-    store.event("asked", id=item["id"], pr=pr)
+    store.event("pr-draft" if owed else "asked", id=item["id"], pr=pr)
     if args.series:
         earlier = [(h["pr"], h["title"]) for h in hits if h.get("series") == args.series or h.get("pr")]
         sync_series(repo, args.series, sorted(earlier) + [(int(pr), args.title)])
-    return dict({"id": item["id"], "pr": url, "verify": where}, **({"development": development} if development else {}))
+    out = dict({"id": item["id"], "pr": url, "verify": where}, **({"development": development} if development else {}))
+    if owed:
+        out.update({"draft": draft, "shots": "owed",
+                    "next": f"capture the finished change, push, then grw.py pr-shots {item['id']} --shots <files>: it marks the PR ready "
+                            "and writes the verification steps; " + CANNOT_CAPTURE.format(id=item["id"])})
+    return out
 
 
 def cmd_issue_verify(store, args):
@@ -1552,6 +1784,8 @@ def cmd_issue_verify(store, args):
     repo, number, pr = config["repo"], item["issue"], args.pr or item.get("pr")
     if not pr:
         raise Refused(["this issue has no pull request yet: issue-pr takes the steps with --verify"])
+    if args.ready:
+        shots_owed(store, item, repo, pr)
     marked = ready_for_steps(repo, pr, args.ready)
     url = item.get("pr_url") if str(item.get("pr")) == str(pr) else None
     record, old = {"steps": steps, "where": where, "at": stamp(), "pr": str(pr)}, item.get("verify") or {}
@@ -1593,6 +1827,8 @@ def cmd_pr_verify(store, args):
     if not pr:
         raise Refused(["say which pull request: --pr N"])
     repo = item.get("pr_repo") or overlap_repo(store)
+    if args.ready:
+        shots_owed(store, item, repo, pr)
     marked = ready_for_steps(repo, pr, args.ready)
     body = json.loads(gh("pr", "view", str(pr), "-R", repo, "--json", "body") or "{}").get("body", "")
     gh("pr", "edit", str(pr), "-R", repo, "--body-file", "-", stdin=with_verify(body, verify_block(steps)))
@@ -1832,6 +2068,11 @@ def add_parsers(add):
     p.add_argument("--person")
     p.add_argument("--series", help="one part of a bigger change split on purpose: labels it and names the part in the body")
     p.add_argument("--not-duplicate", help="pr-overlap matched, but this is a different concept because...")
+    shot_flags(p)
+    p = add("pr-shots", cmd_pr_shots, "write or replace an open PR's Screenshots section, checked against its branch")
+    p.add_argument("id")
+    p.add_argument("--pr", type=int, help="the PR, when the item does not record one")
+    shot_flags(p)
     p = add("issue-verify", cmd_issue_verify, "replace a PR's verification steps after the change moved; edits the issue comment and PR body in place")
     p.add_argument("id")
     p.add_argument("--verify", action="append", help="one step and what the person should see; repeat per step")

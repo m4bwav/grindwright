@@ -47,7 +47,7 @@ class Mode(Base):
         self.assertEqual(held[self.fresh]["held"], "new-work-off")
 
     def test_each_owner_kind_counts(self):
-        cases = {"owner_note": True, "answered": True, "review_of": 3, "conflict_of": 4, "images_of": 5, "repair_of": 6,
+        cases = {"owner_note": True, "answered": True, "review_of": 3, "conflict_of": 4, "images_of": 5, "shots_of": 7, "repair_of": 6,
                  "closeout": True, "greenlit_by": "pat"}
         for key, value in cases.items():
             self.assertTrue(grw_work.owner_driven({key: value}), key)
