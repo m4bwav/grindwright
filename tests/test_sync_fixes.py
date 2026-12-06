@@ -301,6 +301,16 @@ class UnchangedPrs(Base):
         path.write_text(json.dumps(watch), encoding="utf-8")
         self.assertEqual(self.sync()["read"]["comments"], 1)
 
+    def test_a_pr_that_has_not_moved_is_still_checked_for_pictures(self):
+        self.sync()
+        store = grw.Store(self.state)
+        items = [i for i in store.items() if not i.get("shots_of")]  # opened before the pictures rule
+        store.save_items(items)
+        out = self.sync()
+        self.assertEqual(out["read"]["comments"], 0)
+        self.assertEqual(len(out["shots"]), 1)
+        self.assertEqual(self.reads(), (0, 0))
+
     def test_a_closed_pr_leaves_the_watch_file(self):
         self.sync()
         self.fake.prs = []

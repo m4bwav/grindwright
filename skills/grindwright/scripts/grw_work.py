@@ -1060,7 +1060,7 @@ def pr_sync(store, items, full=False):
     if config.get("images", True):
         report["images"] = pr_image_items(store, items, config, work_block, repo, talk, authors)
     if config.get("shots", True):
-        report["shots"] = pr_shot_items(store, items, config, work_block, repo, talk)
+        report["shots"] = pr_shot_items(store, items, config, work_block, repo, open_prs)  # the body is in the list: no read
     new, read_at = {}, stamp()
     linked = (pr_watch(store).get(repo) or {}) if full else old  # --full rereads everything, but what is linked stays linked
     for pr in open_prs:
