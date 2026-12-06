@@ -35,6 +35,7 @@ def main(case):
     grw("init", "--project", "Tiny Colony", "--repo", ".", "--force")
     profile = json.loads((STATE / "profile.json").read_text())
     profile["eval"] = True
+    profile["answer_wait_minutes"] = 0  # the cases test selection and gates; a wait would outlast their timeout
     profile["people"] = {"owner": {"review_cap": 2}, "pat": {"review_cap": 1}}
     profile["lanes"] = {"cards": {"kind": "art", "needs": []}, "balance": {"kind": "code"}, "code": {"kind": "code"}, "sound": {"kind": "code"}, "music": {"kind": "music"}}
     profile["guards"] = {"merge": "allow: after checks", "touch_main": "deny: branch", "stack_on_pending": "allow"}
