@@ -1,0 +1,10 @@
+{
+ "logo": {
+  "model": "Z-Image Turbo (z_image_turbo_bf16), qwen_3_4b, ae; 9 steps res_multistep cfg 1",
+  "seed": 22,
+  "size": "1024x1024 resized to 512",
+  "prompt": "a millstone gear turning with a small game controller in its centre, orange and slate blue, simple shapes, thick outlines, centered on a plain dark background, flat vector app icon, no text, no letters",
+  "favicon": "16/32/48 from the logo",
+  "date": "2026-12-05"
+ }
+}
