@@ -36,3 +36,5 @@ jobs:
           python-version: "3.14"
       - name: size budget (red fails)
         run: python scripts/budget.py
+      - name: change files well formed, version copies agree, nothing hand-written under Unreleased
+        run: python scripts/bump.py

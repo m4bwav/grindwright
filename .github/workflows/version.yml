@@ -1,0 +1,42 @@
+# On a push to main that brings change files (changes/*.md), fold them into CHANGELOG.md under the next version, set
+# that version in every copy, push it as one commit, tag that commit vX.Y.Z and publish the GitHub release with the
+# version's CHANGELOG section as its notes. Pull requests never edit the version, so they never conflict on it. A push
+# made with GITHUB_TOKEN starts no other workflow, so this cannot loop. Shape from askwright's version workflow.
+name: version
+on:
+  push:
+    branches: [main]
+    paths: ["changes/**"]
+permissions:
+  contents: write
+concurrency:
+  group: version
+  cancel-in-progress: false
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main  # the newest main, so a run queued behind another sees its commit
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.14"
+      - name: fold changes/ into CHANGELOG.md and set the next version
+        id: bump
+        run: python scripts/bump.py --release >> "$GITHUB_OUTPUT"
+      - name: commit and push to main, tag the commit, publish the release
+        if: steps.bump.outputs.version != ''
+        env:
+          VERSION: ${{ steps.bump.outputs.version }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -m "Version $VERSION"
+          git push origin HEAD:main
+          git tag "v$VERSION"
+          git push origin "v$VERSION"
+          python scripts/bump.py --notes "$VERSION" > notes.md
+          gh release create "v$VERSION" --title "v$VERSION" --notes-file notes.md --verify-tag
