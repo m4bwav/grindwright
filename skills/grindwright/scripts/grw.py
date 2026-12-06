@@ -87,7 +87,7 @@ META_SHARE_CAP = 0.1
 ORACLES = ("none", "compile", "tests", "boot", "scripted-play", "snapshot", "human")
 ASSET_KINDS = ("art", "animation", "sound", "music", "video", "model", "voice")
 # Lanes whose changes a reviewer sees: their PRs, issues and PR comments carry screenshots. A lane may set "visible".
-VISIBLE_KINDS = ("art", "animation", "video", "model", "juice", "edit", "ui", "feel", "marketing", "demo")
+VISIBLE_KINDS = grw_work.VISIBLE_KINDS
 CONFIDENCE = {"low": 0.7, "medium": 0.85, "high": 1.0}
 # Within one priority tier, plain work goes first: small and sure beats large and murky at equal value.
 PLAINNESS = {"S": 1.15, "M": 1.0, "L": 0.85}
@@ -1602,8 +1602,7 @@ def cmd_redo(store, args):
 
 
 def visible(profile, item):
-    lane = lane_of(profile, item)
-    return bool(lane["visible"]) if "visible" in lane else lane.get("kind") in VISIBLE_KINDS
+    return grw_work.visible(profile, item)
 
 
 def check_shots(store, item, files, allow):
@@ -1634,11 +1633,15 @@ def shots(store, item, args):
     if files:
         check_shots(store, item, [f.strip() for f in files], getattr(args, "allow_stale", None))
         item["shots"] = sorted(set(item.get("shots", [])) | {f.strip() for f in files})
+    seen = visible(store.profile(), item)
+    if reason and seen:
+        raise Refused([grw_work.no_shots_refusal(item)])
     if reason:
         item["no_shots"] = reason
-    if visible(store.profile(), item) and not item.get("shots") and not item.get("no_shots"):
+    if seen and not item.get("shots"):
         raise Refused(["a visible change needs screenshots in its PR, issue or comment: pass --shots <files> "
-                       "(prefer an animated GIF of the graphics or gameplay; before/after stills otherwise) or --no-shots \"<why>\" (see loop.md, Screenshots)"])
+                       "(prefer an animated GIF of the graphics or gameplay; before/after stills otherwise)",
+                       f"cannot capture them: ask the owner how on askwright (grw.py wait-human {item.get('id', '<id>')} --set <set> --person <who>)"])
     if item.get("shots") and visible(store.profile(), item) and not any(str(f).lower().endswith(".gif") for f in item["shots"]):
         item["shots_hint"] = "no animated GIF: PRs prefer a GIF of the graphics or gameplay in motion (loop.md, What a reviewer gets)"
     else:

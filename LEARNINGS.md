@@ -4,6 +4,7 @@
 - Trigger: the owner saw few screenshots on agent PRs. A PR that changed how every UI panel scales went to review with no pictures; its evidence was a compile.
 - Hypothesis: the rule was gated at `done` and `hold`, keyed on the lane's kind. An issue's PR goes `issue-pr` then `wait-human --pr`, never `done`, and a code lane is not "visible" even when the code changes what shows. A gate placed off the path work takes is a doc line, not a gate.
 - Rule: put a gate on the command that hands the work to a person, and ask every item to state the decision (`--shots` or `--no-shots "<why>"`) instead of guessing applicability from metadata. Built in `issue-pr`, `pr-shots`, `wait-human --pr` and `--ready`, with tests.
+- Follow-up: the owner rejected the guess that a stated reason is enough on visible lanes. While agents skip a step they were told to do, an excuse field is another way to skip it; hold the work back (a draft PR) and route the real blockers to a person instead. Loosen once the step is done reliably.
 - Evidence: the owner's report and the PR, 2026-12-06, kept privately.
 - Scope: skill
 - Status: active · helpful 0 · harmful 0 · last_confirmed 2026-12-06

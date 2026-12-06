@@ -1,5 +1,6 @@
 """Every PR shows its finished work: --shots in the PR body, checked against the branch, or --no-shots and why.
 gh is faked; git is real."""
+import json
 import os
 import subprocess
 import sys
@@ -42,12 +43,64 @@ class Shots(VerifyBase):
         return self.run_grw("issue-pr", self.item, "--branch", "b", "--title", "Bigger menu text", "--why", "g", "--why-not", "r",
                             "--evidence", "t", *self.steps, *shots)
 
-    def test_a_pr_that_says_nothing_about_pictures_is_not_opened(self):
+    def test_no_pictures_yet_opens_a_draft_that_is_not_sent_for_review(self):
         code, out = self.open_pr()
+        self.assertEqual((code, out["draft"], out["shots"]), (0, True, "owed"))
+        self.assertIn("pr-shots", out["next"])
+        self.assertIn("askwright", out["next"])
+        create = [c for c in self.fake.calls if c[:2] == ("pr", "create")][0]
+        self.assertIn("--draft", create)
+        self.assertIn(grw_work.SHOTS_OWED, self.fake.pr_body)
+        self.assertIn("stays a draft", self.fake.sent("issue", "comment")[-1])
+        self.assertNotIn("How to verify", self.fake.sent("issue", "comment")[-1])  # steps wait for review
+        row = self.row()
+        self.assertEqual((row["state"], row["shots_owed"], len(row["verify_owed"])), ("running", "9", 2))
+        self.assertNotIn("verify", row)
+        code, out = self.run_grw("wait-human", self.item, "--pr", "9", "--person", "pat")
         self.assertEqual(code, 2)
-        self.assertIn("every PR shows its finished work", out["refused"][0])
-        self.assertIn("--no-shots", out["refused"][0])
+        self.assertIn("not ready for review", out["refused"][0])
+        self.assertIn("askwright", out["refused"][1])
+        self.assertNotIn(("pr", "view", "9", "-R", "o/r", "--json", "body"), self.fake.calls)  # the ledger already knows
+
+    def test_pr_shots_marks_the_draft_ready_and_writes_the_held_steps(self):
+        self.open_pr()
+        code, out = self.run_grw("pr-shots", self.item, "--shots", "https://example.com/menu.gif")
+        self.assertEqual((code, out["marked_ready"]), (0, True))
+        self.assertFalse(self.fake.draft)
+        self.assertNotIn(grw_work.SHOTS_OWED, self.fake.pr_body)
+        self.assertEqual(self.fake.pr_body.count("## Screenshots"), 1)
+        self.assertIn("1. Load the old save: the map opens", self.fake.sent("issue", "comment")[-1])
+        row = self.row()
+        self.assertNotIn("shots_owed", row)
+        self.assertNotIn("verify_owed", row)
+        self.assertEqual(row["verify"]["pr"], "9")
+        self.assertEqual(out["next"], f"grw.py wait-human {self.item} --pr 9 --person <who>")
+        self.assertEqual(self.run_grw("wait-human", self.item, "--pr", "9", "--person", "pat")[0], 0)
+
+    def test_a_repository_without_drafts_still_holds_the_pr_back(self):
+        real = self.fake.run
+
+        def no_drafts(*argv, stdin=None):
+            if argv[:2] == ("pr", "create") and "--draft" in argv:
+                raise grw_work.Refused(["gh pr failed: Draft pull requests are not supported in this repository."])
+            return real(*argv, stdin=stdin)
+        grw_work.gh = no_drafts
+        code, out = self.open_pr()
+        self.assertEqual((code, out["draft"]), (0, False))
+        self.assertEqual(self.row()["shots_owed"], "9")
+        self.assertEqual(self.run_grw("wait-human", self.item, "--pr", "9", "--person", "pat")[0], 2)
+
+    def test_a_visible_lane_cannot_skip_pictures(self):
+        path = self.state / "profile.json"
+        profile = json.loads(path.read_text(encoding="utf-8"))
+        profile["lanes"]["bugs"] = {"kind": "ui"}
+        path.write_text(json.dumps(profile), encoding="utf-8")
+        code, out = self.open_pr("--no-shots", "only the layout code moved")
+        self.assertEqual(code, 2)
+        self.assertIn("refused on the visible lane 'bugs'", out["refused"][0])
         self.assertEqual(self.fake.sent("pr", "create"), [])
+        self.assertEqual(self.open_pr()[1]["draft"], True)  # it can still open the PR, as a draft
+        self.assertEqual(self.run_grw("pr-shots", self.item, "--no-shots", "x")[0], 2)
 
     def test_both_flags_at_once_are_refused(self):
         self.assertEqual(self.open_pr("--shots", "https://example.com/a.png", "--no-shots", "x")[0], 2)
@@ -162,21 +215,33 @@ class SyncRaisesPictureItems(VerifyBase):
         found = self.sync(items)
         self.assertEqual(len(found), 1)
         row = items[0]
-        self.assertEqual((row["shots_of"], row["lane"], row["state"]), (5, "bugs", "ready"))
+        self.assertEqual((row["shots_of"], row["lane"], row["state"], row["shots_owed"]), (5, "bugs", "ready", "5"))
+        self.assertEqual([c for c in self.fake.calls if c[:2] == ("pr", "ready")], [("pr", "ready", "5", "-R", "o/r", "--undo")])
         self.assertIn("pr-shots <id> --pr 5", row["title"])
         self.assertTrue(grw_work.owner_driven(row))
         self.assertEqual(self.sync(items), [])
         row["state"] = "dropped"  # a person said no: it is not raised again
         self.assertEqual(self.sync(items), [])
 
-    def test_pr_shots_finishes_the_item(self):
+    def test_a_pr_already_a_draft_is_left_as_it_is(self):
+        items = []
+        prs = self.prs()
+        prs[0]["draft"] = True  # held by something else, such as an askwright hold
+        store = grw.Store(self.state)
+        grw_work.pr_shot_items(store, items, {"repo": "o/r"}, {}, "o/r", prs)
+        self.assertNotIn("shots_owed", items[0])
+        self.assertEqual([c for c in self.fake.calls if c[:2] == ("pr", "ready")], [])
+
+    def test_pr_shots_finishes_the_item_and_marks_the_pr_ready_again(self):
         store = grw.Store(self.state)
         items = store.items()
         self.sync(items)
         store.save_items(items)
         raised = [i for i in items if i.get("shots_of")][0]["id"]
-        self.fake.pr_body = "No pictures here"
-        self.assertEqual(self.run_grw("pr-shots", self.item, "--pr", "5", "--shots", "https://example.com/m.gif")[0], 0)
+        self.fake.pr_body, self.fake.draft = "No pictures here", True
+        code, out = self.run_grw("pr-shots", raised, "--pr", "5", "--shots", "https://example.com/m.gif")
+        self.assertEqual((code, out["marked_ready"]), (0, True))
+        self.assertFalse(self.fake.draft)
         self.assertEqual(grw_work.find_item(grw.Store(self.state).items(), raised)["state"], "done")
 
 

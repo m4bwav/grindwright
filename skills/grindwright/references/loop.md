@@ -69,13 +69,23 @@ it changes what a person sees: UI scale, layout, text, menus, a behaviour in pla
   commit. It refuses a file that is not on the pushed branch (its link would show nothing) and one committed before
   the branch's last change outside `pr-media/` (it shows an earlier state). `--allow-stale "<why>"` keeps them.
 - Any other PR, or new pictures after a review fix: `pr-shots <id> --pr N --shots <files>` replaces that section in place.
-- `--no-shots "<why>"` only when nothing a person sees changed (a refactor, tests, docs, CI). The PR shows the reason.
-  "The editor is not open on this worktree" is a reason to open one, not to skip; if no capture route works, the
-  reason says which ones were tried.
-- `issue-pr` refuses without one of the two. `wait-human --pr N` and `--ready` refuse a PR whose body has no picture
-  and no `Screenshots` section, so a PR opened another way is caught before a person is asked to look.
+- No pictures yet: `issue-pr` without `--shots` opens the PR as a **draft** with a `Screenshots: owed` section. The item
+  stays with the agent, no person is asked to look, and the verification steps are held. `pr-shots --shots` then marks
+  the PR ready for review, writes the held steps, and names the `wait-human --pr N` that follows. A repository without
+  draft pull requests gets an open PR that is held back from review the same way.
+- Cannot capture after trying the routes above: ask the owner how on askwright (`wait-human <id> --set <set>`), with
+  what was tried as background. The PR stays a draft. "The editor is not open on this worktree" is a reason to open
+  one, not to ask.
+- `--no-shots "<why>"` only on a lane that is not visible, when nothing a person sees changed (a refactor, tests, docs,
+  CI). The PR shows the reason. On a visible lane (art, animation, UI, video, juice and the other visible kinds) it is
+  refused, in `done`, `hold` and `log` too. A change there that truly shows nothing belongs in another lane:
+  `grw.py set <id> lane=<lane>`.
+- `wait-human --pr N` and `--ready` refuse a PR whose body has no picture and no `Screenshots` reason, so a PR opened
+  another way is caught before a person is asked to look.
 - PRs already waiting on review: `pr-sync` files one small ready item (`shots_of`, value 3, `work.prs.shots_value`)
-  for each open agent PR whose body shows neither; `pr-shots` finishes it. `work.prs.shots: false` turns this off.
+  for each open agent PR whose body shows neither, and turns that PR back into a draft (`gh pr ready --undo`); a PR
+  already a draft for another reason, such as an askwright hold, is left as it is. `pr-shots` finishes the item and
+  marks the PR ready again. `work.prs.shots: false` turns this off.
 
 ### Pictures that no longer load
 

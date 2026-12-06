@@ -24,10 +24,11 @@ class VerifyGh(FakeGh):
         out = super().run(*argv, stdin=stdin)
         if argv[:2] == ("pr", "create"):
             self.pr_body = stdin
+            self.draft = "--draft" in argv
         if argv[:2] == ("pr", "view"):
             return json.dumps({"body": self.pr_body, "isDraft": self.draft})
         if argv[:2] == ("pr", "ready"):
-            self.draft = False
+            self.draft = "--undo" in argv
         if argv[:2] == ("pr", "edit"):
             self.pr_body = stdin
         if argv[:2] == ("issue", "comment"):
