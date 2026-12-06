@@ -48,7 +48,8 @@ SOLO = "solo"
 DISCOVER_HOURS = 4
 HANDLING_HOURS = 2
 ANSWER_QUIET_MINUTES = 15
-ANSWER_WAIT_MINUTES = 30  # profile answer_wait_minutes; 0 turns the wait off
+ANSWER_WAIT_MINUTES = 120  # profile answer_wait_minutes; 0 turns the wait off (owner: 2 hours)
+ANSWER_WAIT_MAX = 1440  # owner's ruling 2026-12-06: wait up to 24 hours, never longer
 ANSWER_CALL_SECONDS = 540  # one wait-answers call stays under the 10-minute cap on a foreground tool call
 OUTWARD = ("post", "publish", "deploy", "store-page", "outreach", "install-hooks")
 PLACEHOLDER_GUESS = re.compile(r"no guess|placeholder|\btbd\b|\btodo\b|not sure|unknown|n/a", re.I)
@@ -2087,7 +2088,7 @@ def stop_verdict(store, args):
 def answer_wait_minutes(profile):
     """How long a session that would stop on human decisions waits for answers first. 0 turns the wait off."""
     try:
-        return max(0.0, float(profile.get("answer_wait_minutes", ANSWER_WAIT_MINUTES)))
+        return min(ANSWER_WAIT_MAX, max(0.0, float(profile.get("answer_wait_minutes", ANSWER_WAIT_MINUTES))))
     except (TypeError, ValueError):
         return float(ANSWER_WAIT_MINUTES)
 
@@ -2176,7 +2177,7 @@ def cmd_wait_answers(store, args):
     call is capped at 10 minutes); the overall deadline starts at the first call and lives in the session file. The state
     lock is held only to read and write state, never during the wait."""
     profile = store.profile()
-    minutes = answer_wait_minutes(profile) if args.minutes is None else max(0.0, args.minutes)
+    minutes = answer_wait_minutes(profile) if args.minutes is None else min(ANSWER_WAIT_MAX, max(0.0, args.minutes))
     with state_lock(store.root):
         verdict = stop_verdict(store, args)
         if not verdict["may_stop"]:
@@ -2622,7 +2623,7 @@ def build_parser():
     p.add_argument("--dry-run", action="store_true", help="do not record the pass")
 
     p = probing(add("wait-answers", cmd_wait_answers, "before stopping on human decisions alone, wait for their askwright answers"))
-    p.add_argument("--minutes", type=float, help="overall wait for this session; default the profile's answer_wait_minutes (30), 0 off")
+    p.add_argument("--minutes", type=float, help="overall wait for this session; default the profile's answer_wait_minutes (120; at most 1440, 24 hours), 0 off")
 
     p = add("surveyed", cmd_surveyed, "record that a road milestone was surveyed this window")
     p.add_argument("milestone")

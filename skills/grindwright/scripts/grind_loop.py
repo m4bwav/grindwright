@@ -105,9 +105,9 @@ def answer_wait(state):
     --session-minutes, so a session waiting within its allowance is not killed as hung; --max-hours still bounds it."""
     try:
         profile = json.loads((Path(state) / "profile.json").read_text(encoding="utf-8"))
-        return max(0.0, float(profile.get("answer_wait_minutes", 30)))
+        return min(1440.0, max(0.0, float(profile.get("answer_wait_minutes", 120))))  # at most 24 hours
     except (OSError, ValueError, TypeError, AttributeError):
-        return 30.0
+        return 120.0
 
 
 def resolve(command):
@@ -263,7 +263,7 @@ def main(argv=None):
     parser.add_argument("--cwd", default=None)
     parser.add_argument("--max-sessions", type=int, required=True)
     parser.add_argument("--max-hours", type=float, required=True)
-    parser.add_argument("--session-minutes", type=float, help="longest one session may run, plus the profile's answer_wait_minutes (default 30); --max-hours always applies")
+    parser.add_argument("--session-minutes", type=float, help="longest one session may run, plus the profile's answer_wait_minutes (default 120; at most 1440, 24 hours); --max-hours always applies")
     parser.add_argument("--limit-wait", type=int, default=1800, help="seconds to sleep on a usage limit")
     parser.add_argument("--max-waits", type=int, default=4)
     parser.add_argument("--require-text", help="text the session output must contain; use the continue prompt's file name (every session prints the start command), not the plugin name, which replies often omit")

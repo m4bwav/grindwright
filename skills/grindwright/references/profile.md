@@ -32,7 +32,7 @@ its rules restrict what may appear there, keep the state outside it and pass `--
 - `batch_min`: smallest batch per person. `stack_on_pending`: `false` defers the lane while a review is open.
 - Guard values start with `allow` or `deny: reason`. Anything unset is denied.
 - `ask_py`: path to askwright's `ask.py` when askwright is not installed as a plugin or skill (a clone, say). Without it `sync` cannot read any decision page and every item waiting on one stays waiting; `sync` and `next` then carry a `warning`. `GRINDWRIGHT_ASK` overrides it.
-- `answer_wait_minutes`: how long a session waits for askwright answers before it stops on human decisions alone (`grw.py wait-answers`, [crew](crew.md#saying-there-is-nothing-to-do)). Default 30; 0 turns the wait off. `grind_loop.py` adds it to `--session-minutes`, so a waiting session is not killed as hung.
+- `answer_wait_minutes`: how long a session waits for askwright answers before it stops on human decisions alone (`grw.py wait-answers`, [crew](crew.md#saying-there-is-nothing-to-do)). Default 120 (2 hours), at most 1440 (24 hours); 0 turns the wait off. `grind_loop.py` adds it to `--session-minutes`, so a waiting session is not killed as hung.
 - `ask_route`: where questions go. Default `"repo"` (issue, PR comment or discussion when the project has a repository); `"askwright"` when the owner prefers decision pages.
 - `text_bans`: words PR and commit text must not use.
 - `pretty`: `true` indents every command's JSON for a person reading it. Off by default: one line costs an agent about a quarter fewer tokens. `--pretty` or `--no-pretty` before the command overrides it for that command.

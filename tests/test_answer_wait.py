@@ -68,17 +68,17 @@ class AnswerWait(Base):
         self.waiting("a")
         self.assertIn("wait-answers", " ".join(self.grw("session", "check", "--no-probe")["why"]))
         first = self.grw("wait-answers", "--no-probe")
-        self.assertEqual((first["waited"], first["answered"], first["minutes_left"]), (True, False, 30))
+        self.assertEqual((first["waited"], first["answered"], first["minutes_left"]), (True, False, 120))
         self.assertIn("again", first["next"])
         self.assertIn("a --wait-done --timeout 540 --claim", self.waits_started()[0])
-        os.environ["GRINDWRIGHT_NOW"] = "2026-11-03T12:20:00"
+        os.environ["GRINDWRIGHT_NOW"] = "2026-11-03T13:50:00"
         second = self.grw("wait-answers", "--no-probe")
         self.assertEqual(second["minutes_left"], 10)
         self.assertIn("--timeout 540 ", self.waits_started()[1])
-        os.environ["GRINDWRIGHT_NOW"] = "2026-11-03T12:26:00"
+        os.environ["GRINDWRIGHT_NOW"] = "2026-11-03T13:56:00"
         self.grw("wait-answers", "--no-probe")
         self.assertIn("--timeout 240 ", self.waits_started()[2])  # the last call waits only what is left
-        os.environ["GRINDWRIGHT_NOW"] = "2026-11-03T12:31:00"
+        os.environ["GRINDWRIGHT_NOW"] = "2026-11-03T14:01:00"
         spent = self.grw("wait-answers", "--no-probe")
         self.assertEqual((spent["waited"], spent["minutes_left"]), (False, 0))
         self.assertIn("spent", spent["next"])
@@ -90,7 +90,7 @@ class AnswerWait(Base):
         self.grw("wait-answers", "--no-probe")
         os.environ["GRINDWRIGHT_NOW"] = "2026-11-03T13:00:00"
         self.grw("session", "start", "--no-probe")
-        self.assertEqual(self.grw("wait-answers", "--no-probe")["minutes_left"], 30)
+        self.assertEqual(self.grw("wait-answers", "--no-probe")["minutes_left"], 120)
 
     def test_profile_minutes_zero_turns_it_off_and_the_option_overrides(self):
         self.waiting("a")
@@ -104,6 +104,9 @@ class AnswerWait(Base):
         self.profile({"discover": [], "answer_wait_minutes": 12})
         self.grw("session", "start", "--no-probe")
         self.assertEqual(self.grw("wait-answers", "--no-probe")["minutes_left"], 12)
+        self.profile({"discover": [], "answer_wait_minutes": 5000})  # never more than 24 hours
+        self.grw("session", "start", "--no-probe")
+        self.assertEqual(self.grw("wait-answers", "--no-probe")["minutes_left"], 1440)
 
     def test_refused_while_work_is_selectable(self):
         self.waiting("a")
@@ -195,14 +198,15 @@ class DriverAllowance(unittest.TestCase):
         real, grind_loop.session = grind_loop.session, fake_session
         self.addCleanup(setattr, grind_loop, "session", real)
         with contextlib.redirect_stdout(io.StringIO()):
-            grind_loop.main(["p.md", "--state", str(self.state), "--max-sessions", "1", "--max-hours", "2",
+            grind_loop.main(["p.md", "--state", str(self.state), "--max-sessions", "1", "--max-hours", "30",
                              "--session-minutes", "10", "--no-report", "--go", "--", sys.executable])
         return seen[0]
 
     def test_session_limit_grows_by_the_answer_wait(self):
-        self.assertEqual(self.allowed({}), 40 * 60)
+        self.assertEqual(self.allowed({}), (10 + 120) * 60)  # 2 hours by default
         self.assertEqual(self.allowed({"answer_wait_minutes": 0}), 10 * 60)
         self.assertEqual(self.allowed({"answer_wait_minutes": 15}), 25 * 60)
+        self.assertEqual(self.allowed({"answer_wait_minutes": 5000}), (10 + 1440) * 60)
 
 
 if __name__ == "__main__":
