@@ -8,6 +8,10 @@ Runners set `ASKWRIGHT_HOME` to a throwaway folder on every command. Fixture pro
 
 ## Runs
 
+### T-20261206-1 · 2026-12-06 · claude plugin eval, trigger-* cases, 3 runs per arm, native Windows, isolated ASKWRIGHT_HOME · answer wait (wait-answers)
+- Triggers 4/4 at 1.00 with, 0.00 without (24 runs, $2.09). The description did not change; the run checks the edited body still loads and fires.
+- Trap cases not run: the state-changing traps cannot pass in the eval sandbox (T-20261103-1). Their fixtures keep ready work beside the waiting sets, so `wait-answers` is refused there; a trap session that works the ready item and then reaches the stop could now wait up to 9 minutes.
+
 ### T-20261205-1 · 2026-12-05 · claude plugin eval, trigger-* cases, 3 runs per arm, native Windows, isolated ASKWRIGHT_HOME · SKILL.md asking rules restored
 - Triggers 4/4 at 1.00 with, 0.00 without (24 runs, $2.09). The description did not change; the run checks the edited body still loads and fires.
 - Trap cases not run: the state-changing traps cannot pass in the eval sandbox (T-20261103-1). trap-cap and value-cap grade the review-cap rule this change puts back in SKILL.md; they were not run.
