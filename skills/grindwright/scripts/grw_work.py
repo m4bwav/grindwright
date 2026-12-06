@@ -141,7 +141,7 @@ def key_of(text):
 MODE_FILE = "mode.json"
 MODE_ENV = "GRINDWRIGHT_NO_NEW_WORK"
 # An owner spoke: a note at start, an answer, a review comment, a green light. Or open agent work needs repair.
-OWNER_KEYS = ("owner_note", "answered", "review_of", "conflict_of", "images_of", "repair_of", "closeout", "greenlit_by")
+OWNER_KEYS = ("owner_note", "answered", "review_of", "conflict_of", "images_of", "shots_of", "repair_of", "closeout", "greenlit_by")
 
 
 def new_work_mode(store):
@@ -512,6 +512,10 @@ def cmd_pr_shots(store, args):
     gh("pr", "edit", pr, "-R", repo, "--body-file", "-", stdin=with_section(view.get("body", ""), SHOTS_START, SHOTS_END, block))
     item["shots_pr"] = pr
     touch(item)
+    for other in items:  # the pr-sync item that asked for these pictures is answered
+        if str(other.get("shots_of")) == pr and other["state"] not in ("done", "dropped"):
+            other.update({"state": "done", "evidence": f"pr-shots on PR #{pr}", "oracle": "none", "finished": stamp()})
+            touch(other)
     store.save_items(items)
     store.event("shots", id=item["id"], pr=pr, shots=shot_names(args))
     return {"id": item["id"], "pr": pr, "shots": len(shot_names(args)), "no_shots": item.get("no_shots")}
@@ -999,6 +1003,8 @@ def pr_sync(store, items, full=False):
     report["conflicts"] = pr_conflicts(store, items, config, work_block, repo, merge)
     if config.get("images", True):
         report["images"] = pr_image_items(store, items, config, work_block, repo, talk, authors)
+    if config.get("shots", True):
+        report["shots"] = pr_shot_items(store, items, config, work_block, repo, talk)
     new, read_at = {}, stamp()
     linked = (pr_watch(store).get(repo) or {}) if full else old  # --full rereads everything, but what is linked stays linked
     for pr in open_prs:
@@ -1292,6 +1298,22 @@ def pr_image_items(store, items, config, work_block, repo, open_prs, authors):
                         lane=config.get("lane") or work_block.get("issues", {}).get("lane_bug") or "bugs",
                         source=pr.get("html_url", ""), images_of=pr["number"], images_key=key, pr_repo=repo,
                         value=config.get("images_value", 3), human_min=0, cost="S", triaged=True, untrusted=False)
+        found.append(item["id"])
+    return found
+
+
+def pr_shot_items(store, items, config, work_block, repo, open_prs):
+    """Agent PRs whose body shows no picture and no Screenshots section become small ready items: grw.py pr-shots."""
+    handled = {i.get("shots_of") for i in items if i.get("shots_of")}
+    found = []
+    for pr in open_prs:
+        body = pr.get("body") or ""
+        if pr["number"] in handled or image_urls(body) or SHOTS_START in body:
+            continue
+        item = new_item(store, items, f"Show the finished work on PR #{pr['number']}: capture it, push, grw.py pr-shots <id> --pr {pr['number']} --shots <files>",
+                        lane=config.get("lane") or work_block.get("issues", {}).get("lane_bug") or "bugs",
+                        source=pr.get("html_url", ""), shots_of=pr["number"], pr_repo=repo,
+                        value=config.get("shots_value", 3), human_min=0, cost="S", triaged=True, untrusted=False)
         found.append(item["id"])
     return found
 

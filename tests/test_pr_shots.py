@@ -145,5 +145,40 @@ class ReviewWithoutPictures(VerifyBase):
         self.assertEqual(self.fake.sent("pr", "ready"), [])
 
 
+class SyncRaisesPictureItems(VerifyBase):
+    """PRs already waiting on review get pictures too: pr-sync files one small item per PR that shows none."""
+
+    def prs(self):
+        return [{"number": 5, "body": "No pictures here", "html_url": "https://github.com/o/r/pull/5"},
+                {"number": 6, "body": "![menu](https://example.com/m.gif)"},
+                {"number": 7, "body": f"{grw_work.SHOTS_START}\n## Screenshots\n\nNone: tests only\n{grw_work.SHOTS_END}"}]
+
+    def sync(self, items, config=None):
+        store = grw.Store(self.state)
+        return grw_work.pr_shot_items(store, items, config or {"repo": "o/r"}, {"issues": {"lane_bug": "bugs"}}, "o/r", self.prs())
+
+    def test_one_item_per_pr_without_pictures_and_never_twice(self):
+        items = []
+        found = self.sync(items)
+        self.assertEqual(len(found), 1)
+        row = items[0]
+        self.assertEqual((row["shots_of"], row["lane"], row["state"]), (5, "bugs", "ready"))
+        self.assertIn("pr-shots <id> --pr 5", row["title"])
+        self.assertTrue(grw_work.owner_driven(row))
+        self.assertEqual(self.sync(items), [])
+        row["state"] = "dropped"  # a person said no: it is not raised again
+        self.assertEqual(self.sync(items), [])
+
+    def test_pr_shots_finishes_the_item(self):
+        store = grw.Store(self.state)
+        items = store.items()
+        self.sync(items)
+        store.save_items(items)
+        raised = [i for i in items if i.get("shots_of")][0]["id"]
+        self.fake.pr_body = "No pictures here"
+        self.assertEqual(self.run_grw("pr-shots", self.item, "--pr", "5", "--shots", "https://example.com/m.gif")[0], 0)
+        self.assertEqual(grw_work.find_item(grw.Store(self.state).items(), raised)["state"], "done")
+
+
 if __name__ == "__main__":
     unittest.main()

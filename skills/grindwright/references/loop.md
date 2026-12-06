@@ -74,6 +74,8 @@ it changes what a person sees: UI scale, layout, text, menus, a behaviour in pla
   reason says which ones were tried.
 - `issue-pr` refuses without one of the two. `wait-human --pr N` and `--ready` refuse a PR whose body has no picture
   and no `Screenshots` section, so a PR opened another way is caught before a person is asked to look.
+- PRs already waiting on review: `pr-sync` files one small ready item (`shots_of`, value 3, `work.prs.shots_value`)
+  for each open agent PR whose body shows neither; `pr-shots` finishes it. `work.prs.shots: false` turns this off.
 
 Art lane: before generating or buying an asset, search the packs the project already owns with [AssetCat](https://github.com/digitalhobbit/assetcat) (MIT, local; `assetcat search --meaning "wooden door" --json`): 17 of 25 right hits in the top 5 on 16 px tiles, weak on characters, so look at the top 10.
 
