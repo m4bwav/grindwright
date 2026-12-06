@@ -3,6 +3,18 @@
 State folder: `ai-docs/grind` in the game's repo, unless the repo's rules forbid it. If another person owns the repo or
 its rules restrict what may appear there, keep the state outside it and pass `--state`.
 
+## Set up
+
+Once per project, when there is no `profile.json`:
+
+1. Read the project's own rules first; they override this skill.
+2. `grw.py init`, then write the profile and road (below).
+3. `grw.py doctor`, and say plainly which lanes are closed by a missing plugin.
+4. `grw.py plan`, and put the road and value model to the owner once, on an askwright page.
+
+Do not act on a road that is not confirmed, beyond work every road would include (bugs, failing tests). `next`
+says so with `road_warning` until it is.
+
 ## profile.json
 
 ```json
