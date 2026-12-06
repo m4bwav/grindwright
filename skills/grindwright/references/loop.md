@@ -77,6 +77,10 @@ it changes what a person sees: UI scale, layout, text, menus, a behaviour in pla
 - PRs already waiting on review: `pr-sync` files one small ready item (`shots_of`, value 3, `work.prs.shots_value`)
   for each open agent PR whose body shows neither; `pr-shots` finishes it. `work.prs.shots: false` turns this off.
 
+### Pictures that no longer load
+
+`pr-sync` also checks every image link in an open agent PR's body and in the agent's own comments on it. A link is stale when it is a `raw.githubusercontent.com` link to a private repository (it 404s in the browser) or its file is gone at that ref (a deleted branch). Each PR with stale links becomes one small ready item (`images_of`, value 3, `work.prs.images_value`; `work.prs.images: false` turns the check off). Work it with `grw.py pr-images N --fix`: the agent's PR body is relinked in place, and for each agent comment a new comment shows the pictures again, linking the earlier one. New links are `github.com/O/R/blob/<sha>/PATH?raw=true`, pinned to a commit so a later branch delete cannot break them. Files no longer in any ref are listed, not relinked. Comments by people are never touched.
+
 Art lane: before generating or buying an asset, search the packs the project already owns with [AssetCat](https://github.com/digitalhobbit/assetcat) (MIT, local; `assetcat search --meaning "wooden door" --json`): 17 of 25 right hits in the top 5 on 16 px tiles, weak on characters, so look at the top 10.
 
 An art PR with no art on its page is not reviewable. The pictures go **in the PR body itself**, inline, not only
@@ -125,15 +129,9 @@ Build notes, outside players and early compliance: Hill-Whittall, Indie Game Dev
 
 Film and video projects use other lanes and another ladder: [projects.md](projects.md).
 
-## Discover and survey
+## Discover, survey, stop and PR slots
 
-- `discover`: nothing selectable. Run `grw.py discover`, then really test and balance the game and look for gaps.
-  Markers miss dead data: check data rows (events, cards) have code behind them and their own feel. Search docs and data before calling something missing. Add only items with a real `--source`. No busywork. A finding not worth an item: `grw.py reject "<finding>" --why ...`. Work already finished: `grw.py log "<title>" --lane ... --source ... --evidence ... --oracle ...`.
-- `survey`: an unmet milestone of a confirmed road has no open work and no survey this window (a session or a crew's shared hours), even if earlier items are done. Survey the game against it (play, read its design docs), `add` an item per gap with `--road <id>`, then `grw.py surveyed <id>` (`--why` saying what you checked when nothing is missing), or set `"met": true` in `road.json` with the evidence. The run does not stop until each is done.
-- `stop`: nothing selectable after discovery. Before stopping, mine its `ticket_sources`, and file the best few with `grw.py ticket "<title>" --type feature --propose --body "<why, scope, risk>"` (labelled `proposal` until green-lit, limit `work.proposals.open`, default 3). Stacking is fine where the guard allows (`--series`). Then say so.
-## PR slots and drafts
-
-- No open PR slot (the cap minus this account's open PRs on GitHub, `pr_slots` in `rank`): code work is deferred, not drafted. Work on PR conflicts, owner comments, answers and triage instead. `ask-drafted`: an older draft and a free slot; check the draft still makes sense and use `wait-human`.
+Moved to [actions.md](actions.md), with the rest of what to do for each action `next` names.
 
 ## Approved files
 

@@ -991,8 +991,19 @@ def brief_sync(store, report):
     return out
 
 
+# What to do for each action lives in references/actions.md, read only when that action comes up; SKILL.md stays small.
+ACTIONS_DOC = "references/actions.md"
+ACTION_SECTIONS = {"act-on-owner-note": "act-on-owner-note", "act-on-answers": "act-on-answers", "ask-drafted": "ask-drafted",
+                   "triage-issue": "triage-issue", "close-out-issue": "close-out-issue", "analyse": "analyse",
+                   "change-route": "change-route", "discover": "discover", "survey": "survey", "stop": "stop",
+                   "continue-stale": "continue", "continue-handoff": "continue"}
+
+
 def cmd_next(store, args):
     answer = cut(next_answer(store, args))
+    top = answer.get("next")
+    if isinstance(top, dict) and top.get("action") in ACTION_SECTIONS:
+        top["read"] = f"{ACTIONS_DOC}#{ACTION_SECTIONS[top['action']]}"
     stuck = unreadable_pages(store)
     if stuck:
         answer["warning"] = ASK_MISSING + " (" + ", ".join(stuck) + ")"
