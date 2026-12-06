@@ -3,7 +3,7 @@
 Back to [SKILL.md](../SKILL.md).
 
 - Ask as soon as a person is clearly needed: taste, money or machine time beyond the agreed budget, scope, anything
-  hard to undo. Decide reversible small calls yourself and flag them in one line. Never stop to wait for an answer.
+  hard to undo. Decide reversible small calls yourself and flag them in one line. Never stop to wait for an answer while other work is selectable; the one wait is `wait-answers` before a stop ([crew](crew.md#saying-there-is-nothing-to-do)).
 - Every question has a real guess, made after looking at the media, in a plain reply as well as on a page. Its `confidence` is `high` or `low`. The gate refuses placeholders. A guess never
   licenses skipping the question.
 - Worth asking: picks with room for a free note, and direction before a batch. Not worth asking: technical calls,

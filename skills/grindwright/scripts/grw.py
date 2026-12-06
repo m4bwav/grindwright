@@ -48,6 +48,8 @@ SOLO = "solo"
 DISCOVER_HOURS = 4
 HANDLING_HOURS = 2
 ANSWER_QUIET_MINUTES = 15
+ANSWER_WAIT_MINUTES = 30  # profile answer_wait_minutes; 0 turns the wait off
+ANSWER_CALL_SECONDS = 540  # one wait-answers call stays under the 10-minute cap on a foreground tool call
 OUTWARD = ("post", "publish", "deploy", "store-page", "outreach", "install-hooks")
 PLACEHOLDER_GUESS = re.compile(r"no guess|placeholder|\btbd\b|\btodo\b|not sure|unknown|n/a", re.I)
 DEFAULT_PROFILE = {
@@ -2077,7 +2079,168 @@ def stop_verdict(store, args):
     why = ["nothing selectable after a discovery pass"]
     if waits:
         why.append(f"nothing can move until {len(waits)} decision(s) come from a person: see WAITING.md and say so plainly")
+        if wait_due(store):
+            why.append("first wait for their answers: grw.py wait-answers, again until it says answered or spent")
     return {"may_stop": True, "why": why, "deferred": result["deferred"], "waiting_on": waits}
+
+
+def answer_wait_minutes(profile):
+    """How long a session that would stop on human decisions waits for answers first. 0 turns the wait off."""
+    try:
+        return max(0.0, float(profile.get("answer_wait_minutes", ANSWER_WAIT_MINUTES)))
+    except (TypeError, ValueError):
+        return float(ANSWER_WAIT_MINUTES)
+
+
+def wait_due(store):
+    """An answer wait would run: it is on, some waiting item has an askwright set, and this session's wait is not spent."""
+    if not answer_wait_minutes(store.profile()):
+        return False
+    if not any(i["state"] == "waiting-on-human" and i.get("set") for i in store.items()):
+        return False
+    wait = store.session().get("answer_wait")
+    return not wait or parse_time(wait["until"]) > now()
+
+
+def start_waiters(ask, sets, seconds):
+    """One `ask.py status --wait-done --claim` per set, all at once. Output goes to a file, so a long answer never fills a pipe."""
+    waiters = []
+    for item_id, set_path in sets:
+        out = tempfile.TemporaryFile()
+        process = subprocess.Popen([sys.executable, ask, "status", set_path, "--wait-done", "--timeout", str(int(seconds)), "--claim"],
+                                   stdout=out, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL)
+        waiters.append({"id": item_id, "set": set_path, "process": process, "out": out})
+    return waiters
+
+
+def waiter_result(waiter):
+    waiter["out"].seek(0)
+    text = waiter["out"].read().decode("utf-8", "replace")
+    waiter["out"].close()
+    try:
+        return json.loads(text)
+    except ValueError:
+        return {"ok": False, "error": text[:300] or f"ask.py exited {waiter['process'].returncode}"}
+
+
+def stop_waiters(waiters):
+    """Stop the waiters still running, each by its own PID (they are this process's children, never found by name). ask.py
+    ignores the waiter file a killed one leaves behind, because that pid is dead."""
+    stopped = []
+    for waiter in waiters:
+        if waiter["process"].poll() is None:
+            waiter["process"].kill()
+            with contextlib.suppress(subprocess.TimeoutExpired):
+                waiter["process"].wait(timeout=10)
+            stopped.append({"id": waiter["id"], "set": waiter["set"], "pid": waiter["process"].pid})
+        if not waiter["out"].closed:
+            waiter["out"].close()
+    return stopped
+
+
+def watch_waiters(waiters, seconds):
+    """The first waiter whose set came back done, with its answer; None once every waiter ended or the call's time is up."""
+    give_up = time.monotonic() + seconds + 30
+    running, errors = list(waiters), []
+    while running and time.monotonic() < give_up:
+        for waiter in list(running):
+            if waiter["process"].poll() is None:
+                continue
+            running.remove(waiter)
+            result = waiter_result(waiter)
+            if result.get("done"):
+                return waiter, result, errors
+            if result.get("ok") is False:
+                errors.append({"id": waiter["id"], "set": waiter["set"], "error": str(result.get("error") or result.get("errors"))[:200]})
+        time.sleep(0.2)
+    return None, None, errors
+
+
+SPENT = "the answer wait is spent: stop as before, and say nothing can move until those decisions"
+
+
+def end_wait(store, resumed):
+    """Answers this session took: drop the deadline, so a later stall gets the full wait again. Otherwise the session stops,
+    so mark the wait spent and session check stops asking for it."""
+    session = store.session()
+    if resumed:
+        session.pop("answer_wait", None)
+    else:
+        session["answer_wait"] = dict(session.get("answer_wait") or {"started": stamp()}, until=stamp())
+    store.save_session(session)
+
+
+def cmd_wait_answers(store, args):
+    """Before stopping on human decisions alone, wait for the askwright sets they name, so the page can say the agent is
+    waiting and the person's All done continues this session. One call waits at most ANSWER_CALL_SECONDS (a foreground tool
+    call is capped at 10 minutes); the overall deadline starts at the first call and lives in the session file. The state
+    lock is held only to read and write state, never during the wait."""
+    profile = store.profile()
+    minutes = answer_wait_minutes(profile) if args.minutes is None else max(0.0, args.minutes)
+    with state_lock(store.root):
+        verdict = stop_verdict(store, args)
+        if not verdict["may_stop"]:
+            raise Refused(["work is selectable, so do not wait: " + "; ".join(verdict["why"])])
+        sets = [(i["id"], i["set"]) for i in store.items() if i["state"] == "waiting-on-human" and i.get("set")]
+        if not minutes:
+            return {"waited": False, "minutes_left": 0, "why": "answer_wait_minutes is 0: stop as before"}
+        if not verdict.get("waiting_on") or not sets:
+            return {"waited": False, "minutes_left": 0, "why": "nothing waits on an askwright set: stop as before"}
+        ask = find_ask(profile)
+        if not ask:
+            raise Refused([ASK_MISSING])
+        session = store.session()
+        wait = session.get("answer_wait")
+        if not wait:
+            wait = {"started": stamp(), "until": (now() + dt.timedelta(minutes=minutes)).isoformat(timespec="seconds")}
+            session["answer_wait"] = wait
+            store.save_session(session)
+            store.event("answer_wait", minutes=minutes, sets=[s for _, s in sets])
+        left = (parse_time(wait["until"]) - now()).total_seconds()
+        if left <= 0:
+            return {"waited": False, "minutes_left": 0, "since": wait["started"], "next": SPENT}
+        # A set already marked done was handed over before this wait; waiting on it would return at once on every call.
+        already = [i for i, s in sets if ask_call(ask, "status", s).get("done")]
+        sets = [(i, s) for i, s in sets if i not in already]
+        if not sets:
+            report = brief_sync(store, cmd_sync(store, args))
+            moved = bool(report.get("answers") or report.get("closed_sets"))
+            end_wait(store, moved)
+            write_board(store)
+            return {"waited": False, "already_done": already, "sync": report,
+                    "next": "answers were already in: go to step 2 (grw.py next --claim)" if moved else
+                    "every waiting set is already marked done, so there is nothing to wait for: stop as before"}
+    seconds = max(1, min(ANSWER_CALL_SECONDS, left))
+    waiters = start_waiters(ask, sets, seconds)
+    try:
+        winner, result, errors = watch_waiters(waiters, seconds)
+    finally:
+        stopped = stop_waiters(waiters)
+    answer = {"waited": True, "sets": [s for _, s in sets]}
+    if errors:
+        answer["errors"] = errors
+    if stopped:
+        answer["stopped_waiters"] = stopped
+    if not winner:
+        left = (parse_time(wait["until"]) - now()).total_seconds()
+        answer.update({"answered": False, "minutes_left": max(0, round(left / 60, 1)),
+                       "next": "no answer yet: run grw.py wait-answers again" if left > 0 else SPENT})
+        return answer
+    claim = result.get("claim") or {}
+    answer.update({"answered": True, "id": winner["id"], "set": winner["set"], "claimed": bool(claim.get("claimed")),
+                   "claim": "claimed" if claim.get("claimed") else claim.get("reason") or "none"})
+    with state_lock(store.root):
+        end_wait(store, answer["claimed"])
+        store.event("answer_wait_done", id=winner["id"], set=winner["set"], claimed=answer["claimed"], reason=answer["claim"])
+        if answer["claimed"]:
+            answer["sync"] = brief_sync(store, cmd_sync(store, args))
+            answer["next"] = "answers arrived and this session took them: go to step 2 (grw.py next --claim)"
+        else:
+            reasons = {"person-continues": "the person unticked Continue with agent and carries on themselves",
+                       "already-claimed": "another session or agent took these answers"}
+            answer["next"] = reasons.get(claim.get("reason"), "the answers were not handed to this session") + ": stop as before"
+        write_board(store)
+    return answer
 
 
 def cmd_plan(store, args):
@@ -2458,6 +2621,9 @@ def build_parser():
     p.add_argument("--no-gh", action="store_true")
     p.add_argument("--dry-run", action="store_true", help="do not record the pass")
 
+    p = probing(add("wait-answers", cmd_wait_answers, "before stopping on human decisions alone, wait for their askwright answers"))
+    p.add_argument("--minutes", type=float, help="overall wait for this session; default the profile's answer_wait_minutes (30), 0 off")
+
     p = add("surveyed", cmd_surveyed, "record that a road milestone was surveyed this window")
     p.add_argument("milestone")
     p.add_argument("--why", help="required when no open item names the milestone: what you checked")
@@ -2482,7 +2648,8 @@ def main(argv=None):
     store = Store(args.state, args.session)
     if args.command != "init":
         store.require()
-    read_only = args.command in ("show", "rank", "next", "plan", "doctor", "list", "queue", "guard", "lint-text", "metrics", "status", "init", "approved") and not getattr(args, "claim", False)
+    # wait-answers takes the state lock itself, and only around reads and writes: a wait must never hold it.
+    read_only = args.command in ("wait-answers", "show", "rank", "next", "plan", "doctor", "list", "queue", "guard", "lint-text", "metrics", "status", "init", "approved") and not getattr(args, "claim", False)
     try:
         if read_only:
             result = args.func(store, args)

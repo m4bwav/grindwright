@@ -6,7 +6,7 @@ Sessions on different computers cannot share a state folder: see [several comput
 
 ## In short
 
-Others sharing the project: claim shared files with `--area`, stay on your branch, `note "<what changed>" --area <path>` when it affects them; refused, take other work. `continue-*`: claim, build on its branch; leaving: [`handoff --to`](handoff.md). If `session check` returns `waiting_on`, say nothing can move until those decisions, and stop.
+Others sharing the project: claim shared files with `--area`, stay on your branch, `note "<what changed>" --area <path>` when it affects them; refused, take other work. `continue-*`: claim, build on its branch; leaving: [`handoff --to`](handoff.md). If `session check` returns `waiting_on`, wait for the answers first ([below](#saying-there-is-nothing-to-do)), then stop.
 
 ## Layout
 
@@ -36,7 +36,11 @@ Keep structure and behaviour apart. A member's structure-only changes (renames, 
 
 ## Saying there is nothing to do
 
-A session may stop only when `session check` says so. When only human decisions are left, `session check` returns `waiting_on`, most unblocking first, and `WAITING.md` lists the same. Say it plainly in the final message: "Nothing can move until these N decisions." Never invent work to stay busy. After another long run the same list may still be the answer, and that is correct.
+A session may stop only when `session check` says so. When only human decisions are left, `session check` returns `waiting_on`, most unblocking first, and `WAITING.md` lists the same.
+
+Before stopping, wait for them: `grw.py wait-answers` waits on every askwright set those items name at once (askwright's `ask.py status <set> --wait-done --claim`), so the page says the agent is waiting and the person's All done continues this session. One call waits at most 9 minutes, under the 10-minute cap on a foreground tool call; call it again until it says `answered` or the wait is spent. The overall wait is the profile's `answer_wait_minutes` (default 30, 0 turns it off; `--minutes N` overrides), counted from the first call and kept in the session file. The first set that comes back done ends the call, and the other waiters are stopped. Answers this session claimed are synced in: go back to step 2, where `next` offers `act-on-answers`. A refused claim (the person unticked Continue with agent, or another session took the answers), a spent wait, or no item waiting on a set: stop as before. `wait-answers` refuses while anything is selectable, and holds no lock while it waits, so other sessions keep working.
+
+On stopping, say it plainly in the final message: "Nothing can move until these N decisions." Never invent work to stay busy. After another long run the same list may still be the answer, and that is correct.
 
 With new work off ([new-work.md](new-work.md)) a member that runs out of owner-driven items stops as `no-new-work`; a crew file takes `"no_new_work": true` for every project or one, and `grind_crew.py --no-new-work` sets it for one run.
 
