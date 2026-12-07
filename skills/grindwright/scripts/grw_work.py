@@ -11,6 +11,7 @@ import os
 import re
 import shutil
 import subprocess
+import tempfile
 import time
 import urllib.parse
 from pathlib import Path
@@ -59,13 +60,15 @@ def find_item(items, item_id):
     raise SystemExit(f"no item {item_id}")
 
 
-def gh(*argv, stdin=None):
-    """Run gh and return its stdout. Text goes over stdin so Windows quoting and encoding cannot damage it."""
+def gh(*argv, stdin=None, cwd=None):
+    """Run gh and return its stdout. Text goes over stdin so Windows quoting and encoding cannot damage it. cwd is where
+    gh finds the files an --attach names."""
     binary = shutil.which("gh")
     if not binary:
         raise Refused(["gh is not installed or not on PATH"])
     try:
-        done = subprocess.run([binary, *argv], input=stdin, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=GH_TIMEOUT)
+        done = subprocess.run([binary, *argv], input=stdin, capture_output=True, text=True, encoding="utf-8", errors="replace",
+                              timeout=GH_TIMEOUT, cwd=cwd)
     except subprocess.TimeoutExpired:
         raise GhDown([f"gh {argv[0]} gave no answer in {GH_TIMEOUT} s: GitHub or the network is slow; the next sync tries again"])
     except OSError as failed:
@@ -402,9 +405,11 @@ def review_steps(store, items, item, hold, pr=None):
 
 SHOTS_START, SHOTS_END = "<!-- grw-shots -->", "<!-- /grw-shots -->"
 SHOTS_OWED = "<!-- grw-shots-owed -->"
-SHOTS_HOW = ("after the last change, capture what a person sees change (a GIF when it moves; before and after stills otherwise), "
-             "commit them under pr-media/<item>/, push, and pass --shots <files>; on a lane that is not visible, when nothing a "
-             "person sees changed (refactor, tests, docs, CI), pass --no-shots \"<why>\", which the PR shows")
+SHOTS_HOW = ("after the last change, capture what a person sees change (a GIF when it moves; before and after stills otherwise) "
+             "and pass --shots <files>: they are uploaded to the PR as attachments (gh --attach), nothing is committed; on a lane "
+             "that is not visible, when nothing a person sees changed (refactor, tests, docs, CI), pass --no-shots \"<why>\", "
+             "which the PR shows")
+ATTACH_GH = (2, 99, 0)  # gh --attach on pr create, pr edit and comments (GitHub changelog 2026-09-01)
 CANNOT_CAPTURE = "cannot capture them: ask the owner how on askwright (grw.py wait-human {id} --set <set> --person <who>); the PR stays a draft"
 # Lanes whose changes a reviewer sees. A lane may set "visible": true|false in the profile to override its kind.
 VISIBLE_KINDS = ("art", "animation", "video", "model", "juice", "edit", "ui", "feel", "marketing", "demo")
@@ -445,40 +450,73 @@ def commit_time(repo_dir, tip, *paths):
     return int(out) if out.isdigit() else None
 
 
+def shot_path(repo_dir, name):
+    path = Path(name)
+    return path if path.is_absolute() else Path(repo_dir) / name
+
+
 def check_pr_shots(repo_dir, tip, files, allow):
-    """Each shot is on the branch and was committed with or after the last change to the work, so it shows the finished
-    change and its link loads. Returns the files --allow-stale kept."""
+    """Each shot is a file on disk taken with or after the last commit to the work, so it shows the finished change.
+    Returns the files --allow-stale kept."""
     local = [f for f in files if "://" not in f]
-    if not tip or not local:
-        return []
-    work_at = commit_time(repo_dir, tip, ".", ":(exclude)pr-media", *[f":(exclude){f}" for f in local])
-    missing, stale = [], []
-    for name in local:
-        if git_out(repo_dir, "cat-file", "-e", f"{tip}:{name}") is None:
-            missing.append(name)
-        elif work_at and (commit_time(repo_dir, tip, name) or 0) < work_at:
-            stale.append(name)
-    if (missing or stale) and not allow:
-        raise Refused([f"shot not on the pushed branch (commit and push it, or its link shows nothing): {n}" for n in missing]
-                      + [f"shot committed before the last change to the work, so it shows an earlier state: {n}" for n in stale]
+    missing = [n for n in local if not shot_path(repo_dir, n).is_file()]
+    work_at = commit_time(repo_dir, tip, ".", ":(exclude)pr-media", *[f":(exclude){f}" for f in local
+                                                                      if not Path(f).is_absolute()]) if tip and local else None
+    stale = [n for n in local if n not in missing and work_at and shot_path(repo_dir, n).stat().st_mtime < work_at]
+    if missing:  # nothing to upload: --allow-stale cannot keep these
+        raise Refused([f"shot not found (a path relative to the repository, or absolute): {n}" for n in missing])
+    if stale and not allow:
+        raise Refused([f"shot taken before the last commit to the work, so it shows an earlier state: {n}" for n in stale]
                       + ['capture them again from the finished work, or pass --allow-stale "<why>" to keep these'])
-    return missing + stale
+    return stale
 
 
-def shots_block(repo, ref, files, why):
+def gh_version():
+    found = re.search(r"(\d+)\.(\d+)\.(\d+)", gh("--version") or "")
+    return tuple(int(n) for n in found.groups()) if found else None
+
+
+def refuse_old_gh():
+    have = gh_version()
+    if not have or have < ATTACH_GH:
+        raise Refused([f"gh {'.'.join(map(str, have)) if have else '(unknown version)'} cannot upload pictures: "
+                       f"upgrade gh to {'.'.join(map(str, ATTACH_GH))} or newer (it adds --attach), then repeat this command"])
+
+
+def shots_block(files, why):
+    """The Screenshots section, and the uploads it needs: (staged name, source path). A local file is referenced by its
+    staged name, which gh --attach rewrites in place to the uploaded asset; a URL is linked as given."""
     if not files:
-        return f"{SHOTS_START}\n## Screenshots\n\nNone: {why}\n{SHOTS_END}"
-    rows = []
-    for name in files:
-        url = name if "://" in name else f"https://github.com/{repo}/blob/{ref}/{urllib.parse.quote(name)}?raw=true"
-        alt = re.sub(r"[\[\]]", "", name.rsplit("/", 1)[-1])
-        rows.append(f"![{alt}]({url})")
-    return f"{SHOTS_START}\n## Screenshots\n\n" + "\n\n".join(rows) + f"\n{SHOTS_END}"
+        return f"{SHOTS_START}\n## Screenshots\n\nNone: {why}\n{SHOTS_END}", []
+    rows, uploads = [], []
+    for name, source in files:
+        alt = re.sub(r"[\[\]]", "", name.replace("\\", "/").rsplit("/", 1)[-1])
+        if source is None:
+            rows.append(f"![{alt}]({name})")
+            continue
+        staged = f"{len(uploads) + 1}-" + re.sub(r"[^A-Za-z0-9._-]", "-", source.name)
+        uploads.append((staged, source))
+        rows.append(f"![{alt}]({staged})")
+    return f"{SHOTS_START}\n## Screenshots\n\n" + "\n\n".join(rows) + f"\n{SHOTS_END}", uploads
+
+
+def gh_attaching(argv, uploads, stdin):
+    """Run gh with each upload copied under its staged name into a scratch folder, named by --attach and found from
+    there: no repository file is committed for a picture, and odd characters in its path cannot break the reference."""
+    if not uploads:
+        return gh(*argv, stdin=stdin)
+    with tempfile.TemporaryDirectory(prefix="grw-shots-") as folder:
+        attach = []
+        for staged, source in uploads:
+            shutil.copyfile(source, Path(folder) / staged)
+            attach += ["--attach", staged]
+        return gh(*argv, *attach, stdin=stdin, cwd=folder)
 
 
 def pr_shots(store, item, args, repo, branch, owed_ok=False, subject=None):
-    """Every PR states its pictures: --shots, checked against the branch, or --no-shots and why (lanes that are not
-    visible only). Returns the section, or None when owed_ok and neither was given: the caller opens a draft."""
+    """Every PR states its pictures: --shots, checked against the branch and uploaded, or --no-shots and why (lanes that
+    are not visible only). Returns (section, uploads), or (None, []) when owed_ok and neither was given: the caller opens
+    a draft."""
     files, why = shot_names(args), (getattr(args, "no_shots", None) or "").strip()
     if files and why:
         raise Refused(["give --shots or --no-shots, not both"])
@@ -486,11 +524,13 @@ def pr_shots(store, item, args, repo, branch, owed_ok=False, subject=None):
         raise Refused([no_shots_refusal(subject or item)])
     if not files and not why:
         if owed_ok:
-            return None
+            return None, []
         raise Refused(["every PR shows its finished work: " + SHOTS_HOW, CANNOT_CAPTURE.format(id=item["id"])])
     allow = getattr(args, "allow_stale", None)
     tip = branch_tip(store.repo_path(), branch) if branch else None
     kept = check_pr_shots(store.repo_path(), tip, files, allow)
+    if any("://" not in f for f in files):
+        refuse_old_gh()
     if files:
         item["shots"] = sorted(set(item.get("shots", [])) | set(files))
         item.pop("no_shots", None)
@@ -498,7 +538,7 @@ def pr_shots(store, item, args, repo, branch, owed_ok=False, subject=None):
         item["no_shots"] = why
     if kept:
         item["allow_stale"] = {"why": allow, "files": kept}
-    return shots_block(repo, tip or branch, files, why)
+    return shots_block([(f, None if "://" in f else shot_path(store.repo_path(), f)) for f in files], why)
 
 
 def pr_repo_of(store, item):
@@ -523,9 +563,9 @@ def shots_owed(store, item, repo, pr):
 
 
 def shot_flags(p):
-    p.add_argument("--shots", action="append", help="pictures of the finished change, committed and pushed on the branch: repo-relative paths or URLs, comma-separated or repeated")
+    p.add_argument("--shots", action="append", help="pictures of the finished change, uploaded to the PR with gh --attach (gh 2.99.0+): repo-relative or absolute paths, or URLs, comma-separated or repeated")
     p.add_argument("--no-shots", help="nothing a person sees changed: why (the PR shows it)")
-    p.add_argument("--allow-stale", help="keep shots not on the pushed branch or older than the last change, and say why")
+    p.add_argument("--allow-stale", help="keep shots taken before the last commit to the work, and say why")
 
 
 def cmd_pr_shots(store, args):
@@ -539,9 +579,10 @@ def cmd_pr_shots(store, args):
     # The PR's own item decides whether the change is visible; a pr-sync pictures item is only the reminder.
     subject = next((i for i in items if str(i.get("pr")) == pr and not i.get("shots_of")), item)
     view = json.loads(gh("pr", "view", pr, "-R", repo, "--json", "body,headRefName,isDraft") or "{}")
-    block = pr_shots(store, item, args, repo, view.get("headRefName"), subject=subject)
+    block, uploads = pr_shots(store, item, args, repo, view.get("headRefName"), subject=subject)
     refuse_banned(store, block, "PR text")
-    gh("pr", "edit", pr, "-R", repo, "--body-file", "-", stdin=with_section(view.get("body", ""), SHOTS_START, SHOTS_END, block))
+    gh_attaching(("pr", "edit", pr, "-R", repo, "--body-file", "-"), uploads,
+                 with_section(view.get("body", ""), SHOTS_START, SHOTS_END, block))
     item["shots_pr"] = pr
     touch(item)
     owed = [i for i in items if str(i.get("shots_owed")) == pr]
@@ -1709,7 +1750,7 @@ def cmd_issue_pr(store, args):
             raise Refused(["with acceptance labels on, a closing keyword in a commit closes the issue when it reaches the default branch: "
                            f"reword these to Moves #N to {gate['label']} (amend the last commit, or rebase and reword, then push the branch with --force-with-lease "
                            "before it has a PR), or squash the branch into one commit without the keyword"] + hits)
-    pictures = pr_shots(store, item, args, repo, args.branch, owed_ok=True)
+    pictures, uploads = pr_shots(store, item, args, repo, args.branch, owed_ok=True)
     owed = pictures is None  # no pictures yet: the PR opens as a draft and is not sent for review until pr-shots adds them
     if owed:
         pictures = owed_block()
@@ -1735,7 +1776,7 @@ def cmd_issue_pr(store, args):
         except Refused:  # a repository with no draft pull requests: open it, and still hold it back from review
             url, draft = gh(*command, stdin=body).strip(), False
     else:
-        url = gh(*command, stdin=body).strip()
+        url = gh_attaching(command, uploads, body).strip()
     forget_pr_count(store)  # one slot fewer from now on
     pr = url.rstrip("/").rsplit("/", 1)[-1]
     told = (f"Draft pull request: {url}\n\nNot ready for review yet: it stays a draft until pictures of the finished change are added."

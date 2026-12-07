@@ -38,7 +38,7 @@ next batch. While a batch waits, do another lane. Batch size follows the person'
 a question kind recurring three times should be a rule, so stop asking it.
 Name every preview sheet put to the owner so it reads alone: a running number, the subject, the reading order ("before, A, B, C", "old left, new right"), the agent's own first choice, and a score against earlier picks when they serve as the yardstick; the owner can then answer by letter.
 
-Pictures in a pull request or issue on a private repository: link them as `https://github.com/OWNER/REPO/blob/BRANCH/PATH?raw=true`. A `raw.githubusercontent.com` link to a private repository shows the reviewer a 404.
+Pictures in a pull request, issue or comment are uploaded as attachments with `gh --attach` (gh 2.99.0 or newer), never committed: `--shots` does it for `issue-pr` and `pr-shots`, and `gh issue comment N --attach FILE` or `gh pr comment N --attach FILE` for a comment. A link to a file that is already in a private repository uses `https://github.com/OWNER/REPO/blob/BRANCH/PATH?raw=true`; a `raw.githubusercontent.com` link there shows the reviewer a 404.
 
 ## What a reviewer gets
 
@@ -51,8 +51,8 @@ and gameplay alike: a looping GIF of the sprite, effect, UI or scene in motion, 
 change in play (a few seconds, small enough to show inline, under about 10 MB). A still is the fallback only when
 nothing moves or no capture route exists; say why in the PR. Capture with what the
 project already has: the engine in batchmode or a scripted play-mode capture ([engine-verify](engine-verify.md)), a
-browser screenshot for web pages, the contact sheet the batch cycle made. Commit them under `pr-media/<item>/` on the
-branch and link them (private repositories: the `blob/...?raw=true` form above). `grw.py done` and `hold` refuse an
+browser screenshot for web pages, the contact sheet the batch cycle made. Upload them as attachments (above); do not
+commit them to the branch. `grw.py done` and `hold` refuse an
 item on a visible lane without `--shots <files>` or `--no-shots "<why>"`; the run report shows them per item. A lane
 sets `"visible": true|false` in the profile to override its kind. Each shot file (relative to the repo; URLs are not
 checked) must exist and be newer than the first claim of this round of work (a handoff or a new session claiming it
@@ -62,12 +62,13 @@ again does not age the shots; `redo` starts a new round), so an old picture or a
 **Every PR shows its finished work, whatever its lane.** The pictures are taken last: once the work is finished and
 the PR is ready for review, after the last change, so they show what the reviewer is asked to merge. Code counts when
 it changes what a person sees: UI scale, layout, text, menus, a behaviour in play. Capture it (a route in
-[engine-verify](engine-verify.md), a browser screenshot, a scripted capture), commit the files under
-`pr-media/<item>/`, push, then:
+[engine-verify](engine-verify.md), a browser screenshot, a scripted capture), keep the files outside the commit, push
+the work, then:
 
-- `issue-pr ... --shots <files>` writes them inline in a `Screenshots` section of the PR body, linked to the pushed
-  commit. It refuses a file that is not on the pushed branch (its link would show nothing) and one committed before
-  the branch's last change outside `pr-media/` (it shows an earlier state). `--allow-stale "<why>"` keeps them.
+- `issue-pr ... --shots <files>` uploads them with `gh --attach` into a `Screenshots` section of the PR body, inline.
+  Paths are relative to the repository or absolute; a URL is linked as given. It refuses a file that is not there, a
+  file older than the branch's last commit (it shows an earlier state; `--allow-stale "<why>"` keeps it), and a gh
+  older than 2.99.0, which cannot upload (upgrade it).
 - Any other PR, or new pictures after a review fix: `pr-shots <id> --pr N --shots <files>` replaces that section in place.
 - No pictures yet: `issue-pr` without `--shots` opens the PR as a **draft** with a `Screenshots: owed` section. The item
   stays with the agent, no person is asked to look, and the verification steps are held. `pr-shots --shots` then marks

@@ -24,7 +24,7 @@ No `profile.json` yet: [set up](references/profile.md#set-up) first. Read on dem
      Use the highest it passed. Only `human` proves it is good; never call machine-checked work fun or finished.
      Approved specs and assets change only with a new approval: `grw.py approved --check` before done.
    - An issue's code: `grw.py issue-pr <id>` (flags below), never `gh pr create`. Then `wait-human --pr N`.
-   - **Every PR shows its finished work.** When work and PR are ready, capture what changes on screen (GIF if it moves), commit, push, `--shots` it (other PRs: `pr-shots`). No shots yet: `issue-pr` opens a draft, kept from review until `pr-shots` adds them; cannot capture: ask on askwright. `--no-shots "<why>"` only on a lane that is not visible ([how](references/loop.md#what-a-reviewer-gets)).
+   - **Every PR shows its finished work.** When work and PR are ready, capture what changes on screen (GIF if it moves), push the work, `--shots` the files, which gh uploads (2.99.0+; never commit them; other PRs: `pr-shots`). No shots yet: `issue-pr` opens a draft, kept from review until `pr-shots` adds them; cannot capture: ask on askwright. `--no-shots "<why>"` only on a lane that is not visible ([how](references/loop.md#what-a-reviewer-gets)).
    - `grw.py wait-human <id> --set <askwright set> --person <who>`, which runs the gates. Hand over one inbox link, go to step 2.
    - `grw.py wait-machine <id> --done-file <path> --why ...`, with the render detached. Go to step 2.
 4. Failed pass: `grw.py redo <id> "<what was wrong>"`.

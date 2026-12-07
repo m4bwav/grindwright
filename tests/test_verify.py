@@ -19,8 +19,18 @@ class VerifyGh(FakeGh):
         super().__init__()
         self.pr_body = ""
         self.draft = False
+        self.version = "gh version 2.106.1 (2026-12-04)\n"
+        self.uploaded = []
 
-    def run(self, *argv, stdin=None):
+    def run(self, *argv, stdin=None, cwd=None):
+        if argv == ("--version",):
+            return self.version
+        for i, flag in enumerate(argv):
+            if flag == "--attach":  # gh uploads the file, found from cwd, and rewrites its reference in the body
+                name = argv[i + 1]
+                assert cwd and (Path(cwd) / name).is_file(), name
+                self.uploaded.append((name, (Path(cwd) / name).read_bytes()))
+                stdin = stdin.replace(f"]({name})", f"](https://github.com/user-attachments/assets/{name})")
         out = super().run(*argv, stdin=stdin)
         if argv[:2] == ("pr", "create"):
             self.pr_body = stdin
