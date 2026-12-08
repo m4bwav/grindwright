@@ -4,6 +4,10 @@ A pull request never writes here: it adds `changes/<branch>.md`, and the version
 
 ## Unreleased
 
+## 0.26.0 (2026-12-08)
+
+- PR pictures are uploaded as attachments with `gh --attach` instead of committed. `issue-pr --shots` and `pr-shots --shots` copy each file to a scratch folder under a safe name, reference it inside the `Screenshots` section and run gh with `--attach`, which uploads it and rewrites the reference in place; URLs are linked as given. Before, shots had to be committed under `pr-media/<item>/` on the PR branch, so they reached main, and were linked by `blob/<sha>/...?raw=true`. A shot is now refused when the file is missing or older than the branch's last commit (`--allow-stale` keeps an old one), and when gh is older than 2.99.0, which cannot upload. loop.md and SKILL.md say to upload pictures, comments included (`gh pr comment N --attach FILE`), and never commit them. Verified live on gh 2.106.1: relative, absolute and Windows paths in a body read from stdin are rewritten in place. Reason: owner request 2026-12-06.
+
 ## 0.25.1 (2026-12-06)
 
 - pr-sync now checks every open agent PR for missing pictures, not only the PRs that moved since the last sync. Before, a PR opened before the pictures rule and untouched since was never drafted or given a pictures item. The check reads only the PR list, so it costs no extra calls. Reason: owner report 2026-12-06, a ready PR with no pictures.
