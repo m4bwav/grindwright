@@ -21,10 +21,15 @@ class VerifyGh(FakeGh):
         self.draft = False
         self.version = "gh version 2.106.1 (2026-12-04)\n"
         self.uploaded = []
+        self.pr_files = ["ui.uss"]  # what gh pr diff --name-only lists: a visible change unless a test says otherwise
 
     def run(self, *argv, stdin=None, cwd=None):
         if argv == ("--version",):
             return self.version
+        if argv[:2] == ("pr", "diff"):
+            self.calls.append(argv)
+            self.stdin.append(stdin)
+            return "\n".join(self.pr_files) + "\n"
         for i, flag in enumerate(argv):
             if flag == "--attach":  # gh uploads the file, found from cwd, and rewrites its reference in the body
                 name = argv[i + 1]

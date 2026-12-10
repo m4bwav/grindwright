@@ -33,7 +33,7 @@ says so with `road_warning` until it is.
  "read_only_paths": ["tasks.md"],
  "text_bans": [],
  "discover": ["test", "balance", "gaps", "marketing"],
- "order": ["owner-note", "pr-conflicts", "pr-comments", "answers", "handoff", "tickets", "other"]
+ "order": ["owner-note", "pr-conflicts", "pr-comments", "pr-pictures", "answers", "handoff", "tickets", "other"]
 }
 ```
 
@@ -47,12 +47,14 @@ says so with `road_warning` until it is.
 - `answer_wait_minutes`: how long a session waits for askwright answers before it stops on human decisions alone (`grw.py wait-answers`, [crew](crew.md#saying-there-is-nothing-to-do)). Default 120 (2 hours), at most 1440 (24 hours); 0 turns the wait off. `grind_loop.py` adds it to `--session-minutes`, so a waiting session is not killed as hung.
 - `ask_route`: where questions go. Default `"repo"` (issue, PR comment or discussion when the project has a repository); `"askwright"` when the owner prefers decision pages.
 - `text_bans`: words PR and commit text must not use.
+- `visible_paths`: globs of files whose change a person sees, added to the built-in list (pictures, UI markup and styles, scenes and the like). A pattern without a slash matches the file name. List the folders of UI built in code here, such as `"src/ui/*"`: a PR that changes one owes pictures and cannot pass `--no-shots` ([loop](loop.md#what-a-reviewer-gets)).
 - `pretty`: `true` indents every command's JSON for a person reading it. Off by default: one line costs an agent about a quarter fewer tokens. `--pretty` or `--no-pretty` before the command overrides it for that command.
 - `meter`: optional shell command that prints the token meter's reading (the first number it prints counts). When set, every line in `events.jsonl` carries it as `mark`, so each milestone and decision shows how far into the spend it happened. Read once per command run.
 - `work`: issues, todo files, task lists and remote claims ([work-sources.md](work-sources.md)). Issue settings live in `work.issues`. Among them `acceptance`, off by default: `{"enabled": true, "label": "ready for acceptance", "comment": true}` labels open issues whose referencing PRs all merged, for a person's acceptance check. It never closes an issue. PRs are still linked in the issue's Development section, so turn off the repository's *Auto-close issues with merged linked pull requests* with it. `verification` says where a PR's verification steps are written: `"issue"` (default), `"pr"`, `"both"`, or `"none"` to turn them off. A project with no `work.issues` sets it in `work.prs`.
 - `demo`: off unless `{"enabled": true, "scope": ..., "build": ...}`; then `discover` raises the demo lane ([demo.md](demo.md)).
 - `order`: which kind of work `next` picks first. The example is the default: what the owner said at session start,
-  merge conflicts on the agent's open PRs, owner comments on them, askwright answers, another session's handoff,
+  merge conflicts on the agent's open PRs, owner comments on them, pictures those PRs still owe (`pr-pictures`: a
+  draft waiting for screenshots, or image links that no longer load), askwright answers, another session's handoff,
   issue tickets (green-lit when `require_greenlight` is on), then everything else. Inside a category, priority and
   value rank as before. Categories left out follow the listed ones in default order; an unknown name is a `doctor`
   conflict. `owner-note` is fixed in first place: whatever the owner asks for at session start or mid-session

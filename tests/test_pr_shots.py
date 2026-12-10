@@ -1,5 +1,5 @@
-"""Every PR shows its finished work: --shots uploaded into the PR body with gh --attach, checked against the branch, or
---no-shots and why. gh is faked; git is real."""
+"""A PR with a visible change shows it: --shots uploaded into the PR body with gh --attach, checked against the branch.
+One nobody sees says so: --no-shots and why. gh is faked; git is real."""
 import json
 import os
 import subprocess
@@ -53,6 +53,7 @@ class Shots(VerifyBase):
                             "--evidence", "t", *self.steps, *shots)
 
     def test_no_pictures_yet_opens_a_draft_that_is_not_sent_for_review(self):
+        self.commit("menu", "ui.uss", when=2_000)
         code, out = self.open_pr()
         self.assertEqual((code, out["draft"], out["shots"]), (0, True, "owed"))
         self.assertIn("pr-shots", out["next"])
@@ -72,6 +73,7 @@ class Shots(VerifyBase):
         self.assertNotIn(("pr", "view", "9", "-R", "o/r", "--json", "body"), self.fake.calls)  # the ledger already knows
 
     def test_pr_shots_marks_the_draft_ready_and_writes_the_held_steps(self):
+        self.commit("menu", "ui.uss", when=2_000)
         self.open_pr()
         code, out = self.run_grw("pr-shots", self.item, "--shots", "https://example.com/menu.gif")
         self.assertEqual((code, out["marked_ready"]), (0, True))
@@ -94,6 +96,7 @@ class Shots(VerifyBase):
                 raise grw_work.Refused(["gh pr failed: Draft pull requests are not supported in this repository."])
             return real(*argv, stdin=stdin)
         grw_work.gh = no_drafts
+        self.commit("menu", "ui.uss", when=2_000)
         code, out = self.open_pr()
         self.assertEqual((code, out["draft"]), (0, False))
         self.assertEqual(self.row()["shots_owed"], "9")
@@ -111,8 +114,70 @@ class Shots(VerifyBase):
         self.assertEqual(self.open_pr()[1]["draft"], True)  # it can still open the PR, as a draft
         self.assertEqual(self.run_grw("pr-shots", self.item, "--no-shots", "x")[0], 2)
 
-    def test_both_flags_at_once_are_refused(self):
+    def code_change(self):
+        self.commit("build settings", "build/settings.json", "src/input.py", when=2_000)
+
+    def test_a_code_change_must_say_what_it_shows(self):
+        self.code_change()
+        code, out = self.open_pr()
+        self.assertEqual(code, 2)
+        for flag in ("--shots <files>", "--shots-later", "--no-shots"):
+            self.assertIn(flag, out["refused"][0])
+        self.assertEqual(self.fake.sent("pr", "create"), [])
+
+    def test_a_change_nobody_sees_opens_ready_for_review_with_its_reason(self):
+        self.code_change()
+        code, out = self.open_pr("--no-shots", "build configuration only")
+        self.assertEqual(code, 0)
+        self.assertNotIn("draft", out)
+        self.assertNotIn("--draft", [c for c in self.fake.calls if c[:2] == ("pr", "create")][0])
+        self.assertIn("## Screenshots\n\nNone: build configuration only", self.fake.pr_body)
+        self.assertNotIn(grw_work.SHOTS_OWED, self.fake.pr_body)
+        row = self.row()
+        self.assertEqual((row["state"], row["no_shots"]), ("waiting-on-human", "build configuration only"))
+        self.assertNotIn("shots_owed", row)
+
+    def test_a_code_change_that_shows_on_screen_opens_a_draft_with_shots_later(self):
+        self.code_change()
+        code, out = self.open_pr("--shots-later")
+        self.assertEqual((code, out["draft"], out["shots"]), (0, True, "owed"))
+        self.assertIn(grw_work.SHOTS_OWED, self.fake.pr_body)
+        self.assertEqual(self.row()["shots_owed"], "9")
+
+    def test_no_shots_is_refused_when_a_changed_file_is_visible(self):
+        self.commit("menu", "ui.uss", "build.py", when=2_000)
+        code, out = self.open_pr("--no-shots", "only build settings")
+        self.assertEqual(code, 2)
+        self.assertIn("these changed files are visible (ui.uss)", out["refused"][0])
+        self.assertEqual(self.fake.sent("pr", "create"), [])
+
+    def test_visible_paths_in_the_profile_add_to_the_defaults(self):
+        path = self.state / "profile.json"
+        profile = json.loads(path.read_text(encoding="utf-8"))
+        profile["visible_paths"] = ["src/ui/*"]
+        path.write_text(json.dumps(profile), encoding="utf-8")
+        self.commit("menu code", "src/ui/menu.py", when=2_000)
+        code, out = self.open_pr("--no-shots", "only code")
+        self.assertEqual(code, 2)
+        self.assertIn("these changed files are visible (src/ui/menu.py)", out["refused"][0])
+        self.assertEqual(self.open_pr()[1]["draft"], True)
+        self.assertEqual(grw_work.visible_files(profile, ["a/ui.uss", "a/build.py"]), ["a/ui.uss"])
+
+    def test_a_draft_that_never_owed_pictures_is_released_with_its_reason(self):
+        self.code_change()
+        self.open_pr("--shots-later")  # drafted for pictures that the change never owed
+        self.fake.pr_files = ["build/settings.json", "src/input.py"]
+        self.assertEqual(self.run_grw("wait-human", self.item, "--pr", "9", "--person", "pat")[0], 2)
+        code, out = self.run_grw("pr-shots", self.item, "--pr", "9", "--no-shots", "build configuration only")
+        self.assertEqual((code, out["marked_ready"]), (0, True))
+        self.assertFalse(self.fake.draft)
+        self.assertIn("None: build configuration only", self.fake.pr_body)
+        self.assertIn("1. Load the old save: the map opens", self.fake.sent("issue", "comment")[-1])
+        self.assertEqual(self.run_grw("wait-human", self.item, "--pr", "9", "--person", "pat")[0], 0)
+
+    def test_two_answers_at_once_are_refused(self):
         self.assertEqual(self.open_pr("--shots", "https://example.com/a.png", "--no-shots", "x")[0], 2)
+        self.assertEqual(self.open_pr("--shots-later", "--no-shots", "x")[0], 2)
 
     def test_no_shots_puts_the_reason_in_the_pr(self):
         self.assertEqual(self.open_pr("--no-shots", "a refactor; nothing on screen changes")[0], 0)
@@ -206,6 +271,34 @@ class ReviewWithoutPictures(VerifyBase):
         self.assertEqual(self.fake.pr_body.count("## Screenshots"), 1)
         self.assertNotIn("old.gif", self.fake.pr_body)
 
+    def test_a_pr_nobody_sees_goes_to_review_once_it_says_so(self):
+        self.fake.pr_files = ["src/build.py", "build/settings.json"]
+        code, out = self.wait()
+        self.assertEqual(code, 2)
+        self.assertIn("--no-shots", out["refused"][0])
+        self.assertEqual(self.run_grw("pr-shots", self.item, "--pr", "9", "--no-shots", "build configuration only")[0], 0)
+        self.assertFalse(self.fake.draft)
+        self.assertEqual(self.wait()[0], 0)
+
+    def test_pr_shots_refuses_a_code_change_that_does_not_say_what_it_shows(self):
+        self.fake.pr_files = ["src/menu.py"]
+        code, out = self.run_grw("pr-shots", self.item, "--pr", "9")
+        self.assertEqual(code, 2)
+        self.assertIn("--shots-later", out["refused"][0])
+        self.assertEqual(self.fake.sent("pr", "edit"), [])
+
+    def test_shots_later_drafts_a_pr_in_review_until_its_pictures_arrive(self):
+        self.fake.pr_files = ["src/menu.py"]
+        code, out = self.run_grw("pr-shots", self.item, "--pr", "9", "--shots-later")
+        self.assertEqual((code, out["draft"]), (0, True))
+        self.assertTrue(self.fake.draft)
+        self.assertIn(grw_work.SHOTS_OWED, self.fake.pr_body)
+        self.assertEqual(self.wait()[0], 2)
+        code, out = self.run_grw("pr-shots", self.item, "--pr", "9", "--shots", "https://example.com/menu.gif")
+        self.assertEqual((code, out["marked_ready"]), (0, True))
+        self.assertFalse(self.fake.draft)
+        self.assertEqual(self.wait()[0], 0)
+
     def test_a_picture_already_in_the_body_is_enough(self):
         self.fake.pr_body = "![before and after](https://example.com/ba.png)\n" + self.fake.pr_body
         self.assertEqual(self.wait()[0], 0)
@@ -242,6 +335,33 @@ class SyncRaisesPictureItems(VerifyBase):
         self.assertEqual(self.sync(items), [])
         row["state"] = "dropped"  # a person said no: it is not raised again
         self.assertEqual(self.sync(items), [])
+
+    def test_a_pr_that_is_not_plainly_visible_is_asked_about_and_stays_in_review(self):
+        self.fake.pr_files = ["src/build.py"]
+        items = []
+        self.assertEqual(len(self.sync(items)), 1)
+        self.assertIn("Say what PR #5 shows", items[0]["title"])
+        self.assertIn("--no-shots", items[0]["title"])
+        self.assertNotIn("shots_owed", items[0])
+        self.assertEqual([c for c in self.fake.calls if c[:2] == ("pr", "ready")], [])
+        self.assertEqual(self.sync(items), [])
+
+    def test_a_draft_still_owing_pictures_is_asked_for_them_once_its_session_let_go(self):
+        store, items = grw.Store(self.state), grw.Store(self.state).items()
+        mine = grw_work.find_item(items, self.item)
+        mine["pr"] = "8"
+        owed = [{"number": 8, "draft": True, "body": grw_work.owed_block(), "html_url": "https://github.com/o/r/pull/8"}]
+        self.assertEqual(mine["state"], "running")  # the session that opened the draft is still on it
+        self.assertEqual(grw_work.pr_shot_items(store, items, {"repo": "o/r"}, {}, "o/r", owed), [])
+        mine["state"] = "waiting-on-human"
+        found = grw_work.pr_shot_items(store, items, {"repo": "o/r"}, {}, "o/r", owed)
+        self.assertEqual(len(found), 1)
+        row = grw_work.find_item(items, found[0])
+        self.assertEqual((row["shots_of"], row["state"]), (8, "ready"))
+        self.assertIn("still owes its pictures", row["title"])
+        self.assertIn("--no-shots", row["title"])
+        self.assertEqual([c for c in self.fake.calls if c[:2] == ("pr", "ready")], [])
+        self.assertEqual(grw_work.pr_shot_items(store, items, {"repo": "o/r"}, {}, "o/r", owed), [])
 
     def test_a_pr_already_a_draft_is_left_as_it_is(self):
         items = []

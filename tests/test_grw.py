@@ -356,6 +356,20 @@ class HumanQueue(Base):
         self.assertIn("no open PR slot", " ".join(next(d for d in ranked["deferred"] if d["id"] == code)["why"]))
         self.assertEqual(ranked["pr_slots"]["free"], 0)
 
+    def test_work_on_a_pr_that_is_already_open_needs_no_slot(self):
+        store = grw.Store(self.state)
+        items, kept = store.items(), {}
+        for key in grw.OPEN_PR_KEYS:
+            kept[key] = self.add(f"open PR work: {key}", 3)
+        items = store.items()
+        for key, item_id in kept.items():
+            grw.find_item(items, item_id)[key] = 7
+        store.save_items(items)
+        self.slots(0)
+        ranked = [r["id"] for r in self.grw("rank", "--no-probe")["ranked"]]
+        for key, item_id in kept.items():
+            self.assertIn(item_id, ranked, key)
+
     def test_github_slots_replace_the_ledger_count(self):
         list(self.fill_queue())
         code = self.add("batch 3", 5, 20, "code", "--person", "alex")

@@ -59,9 +59,22 @@ checked) must exist and be newer than the first claim of this round of work (a h
 again does not age the shots; `redo` starts a new round), so an old picture or a typo cannot pass as new evidence;
 `--allow-stale "<why>"` keeps them and records the reason.
 
-**Every PR shows its finished work, whatever its lane.** The pictures are taken last: once the work is finished and
-the PR is ready for review, after the last change, so they show what the reviewer is asked to merge. Code counts when
-it changes what a person sees: UI scale, layout, text, menus, a behaviour in play. Capture it (a route in
+**A PR with a visible change shows it; a PR with none owes no pictures.** This is the owner's rule (PR 136,
+2026-12-06): a PR with a visible change "isn't ready for review (Draft) until it gets screenshots up", and "If it's a
+change that is not visible, it is exempt." Visible means a person sees it on screen. Code counts when it changes what
+a person sees: UI scale, layout, text, menus, a behaviour in play. A change nobody sees owes none: build
+configuration, platform support, a refactor, tests, docs, CI, even when a line of text is reworded along the way. The
+test is whether a picture would show the reviewer that the change works.
+
+Two things settle it without asking, and only towards pictures: a visible lane, and a changed file that is plainly
+visible. The built-in list covers pictures, fonts, video, UI markup and styles, web components, scenes, prefabs,
+animations, materials and shaders; the profile's `visible_paths` adds to it, such as the folders of UI built in
+code. No list can say that a code change shows nothing, so for every other PR the agent says which it is, and the
+PR shows the answer. Nothing is decided for it in either direction: a default of "owed" once drafted build
+configuration for pictures, and a default of "none" would send menu code to review without any.
+
+For a visible PR the pictures are taken last: once the work is finished and the PR is ready for review, after the last
+change, so they show what the reviewer is asked to merge. Capture it (a route in
 [engine-verify](engine-verify.md), a browser screenshot, a scripted capture), keep the files outside the commit, push
 the work, then:
 
@@ -70,23 +83,29 @@ the work, then:
   file older than the branch's last commit (it shows an earlier state; `--allow-stale "<why>"` keeps it), and a gh
   older than 2.99.0, which cannot upload (upgrade it).
 - Any other PR, or new pictures after a review fix: `pr-shots <id> --pr N --shots <files>` replaces that section in place.
-- No pictures yet: `issue-pr` without `--shots` opens the PR as a **draft** with a `Screenshots: owed` section. The item
-  stays with the agent, no person is asked to look, and the verification steps are held. `pr-shots --shots` then marks
-  the PR ready for review, writes the held steps, and names the `wait-human --pr N` that follows. A repository without
-  draft pull requests gets an open PR that is held back from review the same way.
+- Visible, no pictures yet: `--shots-later` opens the PR as a **draft** with a `Screenshots: owed` section (a plainly
+  visible PR opens that way with no flag at all). The item stays with the agent, no person is asked to look, and the
+  verification steps are held. `pr-shots --shots` then marks the PR ready for review, writes the held steps, and names
+  the `wait-human --pr N` that follows. A repository without draft pull requests gets an open PR that is held back
+  from review the same way. `pr-shots <id> --pr N --shots-later` does the same to a PR already in review.
 - Cannot capture after trying the routes above: ask the owner how on askwright (`wait-human <id> --set <set>`), with
   what was tried as background. The PR stays a draft. "The editor is not open on this worktree" is a reason to open
-  one, not to ask.
-- `--no-shots "<why>"` only on a lane that is not visible, when nothing a person sees changed (a refactor, tests, docs,
-  CI). The PR shows the reason. On a visible lane (art, animation, UI, video, juice and the other visible kinds) it is
-  refused, in `done`, `hold` and `log` too. A change there that truly shows nothing belongs in another lane:
-  `grw.py set <id> lane=<lane>`.
+  one or to use another machine's, not to ask.
+- Nobody sees it: `--no-shots "<why>"` opens the PR ready for review with `Screenshots: None` and the reason, where
+  the reviewer reads it. It is refused on a visible lane (art, animation, UI, video, juice and the other visible
+  kinds), in `done`, `hold` and `log` too, and on a PR whose changed files include a visible path (the refusal lists
+  them). A change on a visible lane that truly shows nothing belongs in another lane: `grw.py set <id> lane=<lane>`.
+- None of the three on a PR that is not plainly visible: `issue-pr` and `pr-shots` refuse and name them.
+- A draft that owes pictures it never needed: `pr-shots <id> --pr N --no-shots "<why>"` marks it ready.
 - `wait-human --pr N` and `--ready` refuse a PR whose body has no picture and no `Screenshots` reason, so a PR opened
   another way is caught before a person is asked to look.
 - PRs already waiting on review: `pr-sync` files one small ready item (`shots_of`, value 3, `work.prs.shots_value`)
-  for each open agent PR whose body shows neither, and turns that PR back into a draft (`gh pr ready --undo`); a PR
-  already a draft for another reason, such as an askwright hold, is left as it is. `pr-shots` finishes the item and
-  marks the PR ready again. `work.prs.shots: false` turns this off.
+  for each open agent PR whose body shows neither. A plainly visible one is turned back into a draft
+  (`gh pr ready --undo`) until `pr-shots` marks it ready again; a PR already a draft for another reason, such as an
+  askwright hold, is left as it is. Any other PR stays in review while the item asks what it shows. A draft that
+  still owes its pictures gets an item too, once the session that opened it is no longer working it, so the next
+  session is handed the capture and the draft does not wait for good.
+  `work.prs.shots: false` turns this off.
 
 ### Pictures that no longer load
 

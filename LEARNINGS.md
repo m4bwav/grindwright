@@ -1,5 +1,13 @@
 # Learnings: grindwright
 
+### L-013 · 2026-12-09 · `owed-with-no-asker`: a draft owing pictures waited because nothing asked again
+- Trigger: three PRs were opened as drafts owing pictures. A later session with a working capture route named them as owing screenshots, ran their unit tests, and ended with "nothing else is owed". One of the three changed nothing a person sees.
+- Hypothesis: three gaps lined up. The draft was a silent default, so nobody had decided the pictures were owed. `pr-sync` skipped a PR that already had a Screenshots section, so no item asked for them. And pictures items ranked as `other` and were deferred at the PR cap, where the project sat.
+- Rule: a state that waits on the agent needs an item that asks for it, in a named place in the order, selectable at the cap. A default must not stand in for a decision the PR then displays as fact.
+- Evidence: the ledger, the session transcript and the PRs, kept privately; `test_a_draft_still_owing_pictures_is_asked_for_them_once_its_session_let_go`, `test_work_on_a_pr_that_is_already_open_needs_no_slot`.
+- Scope: skill
+- Status: active · helpful 0 · harmful 0 · last_confirmed 2026-12-09
+
 ### L-012 · 2026-12-06 · `gate-off-the-path`: the screenshot rule never fired on the path PRs take
 - Trigger: the owner saw few screenshots on agent PRs. A PR that changed how every UI panel scales went to review with no pictures; its evidence was a compile.
 - Hypothesis: the rule was gated at `done` and `hold`, keyed on the lane's kind. An issue's PR goes `issue-pr` then `wait-human --pr`, never `done`, and a code lane is not "visible" even when the code changes what shows. A gate placed off the path work takes is a doc line, not a gate.

@@ -24,6 +24,13 @@ class Order(Base):
         self.mark(self.comments, review_of=4)
         self.mark(self.conflict, conflict_of=3)
 
+    def test_pictures_owed_on_an_open_pr_come_right_after_its_conflicts_and_comments(self):
+        pictures = self.add("Show the finished work on PR #5", 3)
+        self.mark(pictures, shots_of=5)
+        got = self.ranked()
+        self.assertEqual([r["id"] for r in got][:4], [self.conflict, self.comments, pictures, self.answers])
+        self.assertEqual(got[2]["category"], "pr-pictures")
+
     def mark(self, item_id, **fields):
         store = grw.Store(self.state)
         items = store.items()
@@ -42,6 +49,7 @@ class Order(Base):
     def test_profile_order_wins_and_left_out_categories_follow_in_default_order(self):
         self.profile({"order": ["tickets", "answers"]})
         self.assertEqual([r["id"] for r in self.ranked()], [self.ticket, self.answers, self.conflict, self.comments, self.other])
+        self.assertEqual(grw.order_of({"order": ["tickets"]})["pr-pictures"], 4)
 
     def test_owner_request_overrides_any_profile_order(self):
         self.profile({"order": ["tickets", "answers", "owner-note"]})

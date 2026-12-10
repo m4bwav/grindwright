@@ -212,6 +212,8 @@ class FakeGh:
             return json.dumps({"body": "![shot](https://example.com/shot.gif)"})
         if argv[:2] == ("repo", "view"):
             return '{"defaultBranchRef": {"name": "main"}}'
+        if argv[:2] == ("pr", "diff"):  # a visible change, so the pictures checks behave as they did before the diff decided
+            return "ui.uss\n"
         if argv[:2] == ("issue", "create"):
             return "https://github.com/o/r/issues/77\n"
         return "https://github.com/o/r/issues/1#c\n"
@@ -572,6 +574,8 @@ class FakePrGh:
         return self.comments
 
     def run(self, *argv, stdin=None):
+        if argv[:2] == ("pr", "diff"):  # a visible change: see FakeGh
+            return "ui.uss\n"
         return '{"login": "agent"}' if argv[:2] == ("api", "user") else ""
 
 
