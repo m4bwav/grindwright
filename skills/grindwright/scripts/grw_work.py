@@ -5,6 +5,7 @@ stored in the ledger, and an author outside the trusted associations needs a nam
 """
 import argparse
 import datetime as dt
+import fnmatch
 import hashlib
 import json
 import os
@@ -415,12 +416,65 @@ CANNOT_CAPTURE = "cannot capture them: ask the owner how on askwright (grw.py wa
 VISIBLE_KINDS = ("art", "animation", "video", "model", "juice", "edit", "ui", "feel", "marketing", "demo")
 
 
+# The owner's rule (PR 136, 2026-12-06): only a PR with a visible component owes pictures; "If it's a change that is not
+# visible, it is exempt." A code lane cannot tell a UI change from build configuration, so the PR's changed files decide.
+# A profile replaces this list with "visible_paths" (globs; one without a slash matches the file name).
+VISIBLE_PATHS = ("*.png", "*.jpg", "*.jpeg", "*.gif", "*.webp", "*.svg", "*.psd", "*.ttf", "*.otf", "*.mp4", "*.webm",
+                 "*.uxml", "*.uss", "*.css", "*.scss", "*.html", "*.tsx", "*.jsx", "*.vue", "*.svelte",
+                 "*.unity", "*.prefab", "*.anim", "*.controller", "*.mat", "*.shader", "*.shadergraph",
+                 "*.tscn", "*.tres", "*.gdshader")
+NOT_VISIBLE = "not a visible change: no changed file is a picture, UI, scene or other visible path"
+
+
 def visible(profile, item):
     lane = profile.get("lanes", {}).get(item.get("lane"), {})
     return bool(lane["visible"]) if "visible" in lane else lane.get("kind") in VISIBLE_KINDS
 
 
-def no_shots_refusal(item):
+def visible_files(profile, files):
+    patterns = [p.lower() for p in (profile.get("visible_paths") or VISIBLE_PATHS)]
+
+    def matches(path):
+        path = path.lower().replace("\\", "/")
+        return any(fnmatch.fnmatchcase(path, p) or ("/" not in p and fnmatch.fnmatchcase(path.rsplit("/", 1)[-1], p))
+                   for p in patterns)
+    return [f for f in files if matches(f)]
+
+
+def shows_change(profile, item, changed):
+    """True when a person sees the change (a visible lane, or a changed file on a visible path), False when not, None
+    when the changed files are unknown."""
+    if visible(profile, item):
+        return True
+    if changed is None:
+        return None
+    return bool(visible_files(profile, changed))
+
+
+def branch_files(repo_dir, branch, base=None):
+    """The files a branch changes against its base, or None when either end cannot be found."""
+    tip = branch_tip(repo_dir, branch) if branch else None
+    floors = (f"origin/{base}", base) if base else ("origin/HEAD", "origin/main", "origin/master", "main", "master")
+    floor = next((r for r in floors if git_out(repo_dir, "rev-parse", "-q", "--verify", r + "^{commit}")), None)
+    if not tip or not floor:
+        return None
+    out = git_out(repo_dir, "diff", "--name-only", f"{floor}...{tip}")
+    return None if out is None else [line.strip() for line in out.splitlines() if line.strip()]
+
+
+def pr_files(repo, pr):
+    try:
+        out = gh("pr", "diff", str(pr), "-R", repo, "--name-only")
+    except Refused:  # GhDown included: unknown, so the PR is treated as it was before
+        return None
+    return [line.strip() for line in (out or "").splitlines() if line.strip()]
+
+
+def no_shots_refusal(item, profile=None, changed=None):
+    if profile is not None and not visible(profile, item):
+        seen = visible_files(profile, changed or [])
+        return (f"--no-shots is refused: these changed files are visible ({', '.join(seen[:5])}): capture the finished change "
+                "and pass --shots; " + CANNOT_CAPTURE.format(id=item.get("id", "<id>")))
     return (f"--no-shots is refused on the visible lane {item.get('lane')!r}: capture the finished change and pass --shots; "
             + CANNOT_CAPTURE.format(id=item.get("id", "<id>"))
             + ". A change on this lane that truly shows nothing belongs in another lane: grw.py set <id> lane=<lane>")
@@ -513,15 +567,18 @@ def gh_attaching(argv, uploads, stdin):
         return gh(*argv, *attach, stdin=stdin, cwd=folder)
 
 
-def pr_shots(store, item, args, repo, branch, owed_ok=False, subject=None):
-    """Every PR states its pictures: --shots, checked against the branch and uploaded, or --no-shots and why (lanes that
-    are not visible only). Returns (section, uploads), or (None, []) when owed_ok and neither was given: the caller opens
-    a draft."""
+def pr_shots(store, item, args, repo, branch, owed_ok=False, subject=None, changed=None):
+    """Every PR states its pictures: --shots, checked against the branch and uploaded, or --no-shots and why (changes a
+    person does not see only). A PR whose changed files show nothing gets NOT_VISIBLE without being asked. Returns
+    (section, uploads), or (None, []) when owed_ok and a visible change has neither: the caller opens a draft."""
     files, why = shot_names(args), (getattr(args, "no_shots", None) or "").strip()
     if files and why:
         raise Refused(["give --shots or --no-shots, not both"])
-    if why and visible(store.profile(), subject or item):
-        raise Refused([no_shots_refusal(subject or item)])
+    shown = shows_change(store.profile(), subject or item, changed)
+    if why and shown:
+        raise Refused([no_shots_refusal(subject or item, store.profile(), changed)])
+    if not files and not why and shown is False:
+        why = NOT_VISIBLE
     if not files and not why:
         if owed_ok:
             return None, []
@@ -557,6 +614,12 @@ def shots_owed(store, item, repo, pr):
     if image_urls(body) or (SHOTS_START in body and SHOTS_OWED not in body):
         item["shots_pr"] = str(pr)
         return
+    if shows_change(store.profile(), item, pr_files(repo, pr)) is False:
+        if str(item.get("shots_owed")) == str(pr) or SHOTS_OWED in body:  # drafted for pictures it never owed
+            raise Refused([f"PR #{pr} is {NOT_VISIBLE}, but it is still a draft owing pictures: grw.py pr-shots {item['id']} --pr {pr} "
+                           "says so in the PR and marks it ready; then repeat this command"])
+        item["shots_pr"] = str(pr)
+        return
     raise Refused([f"PR #{pr} is not ready for review until it shows the finished change: capture it, push, then "
                    f"grw.py pr-shots {item['id']} --pr {pr} --shots <files>, which marks it ready; then repeat this command",
                    CANNOT_CAPTURE.format(id=item["id"]), "every PR shows its finished work: " + SHOTS_HOW])
@@ -579,7 +642,8 @@ def cmd_pr_shots(store, args):
     # The PR's own item decides whether the change is visible; a pr-sync pictures item is only the reminder.
     subject = next((i for i in items if str(i.get("pr")) == pr and not i.get("shots_of")), item)
     view = json.loads(gh("pr", "view", pr, "-R", repo, "--json", "body,headRefName,isDraft") or "{}")
-    block, uploads = pr_shots(store, item, args, repo, view.get("headRefName"), subject=subject)
+    changed = None if shot_names(args) else pr_files(repo, pr)
+    block, uploads = pr_shots(store, item, args, repo, view.get("headRefName"), subject=subject, changed=changed)
     refuse_banned(store, block, "PR text")
     gh_attaching(("pr", "edit", pr, "-R", repo, "--body-file", "-"), uploads,
                  with_section(view.get("body", ""), SHOTS_START, SHOTS_END, block))
@@ -1400,12 +1464,25 @@ def pr_image_items(store, items, config, work_block, repo, open_prs, authors):
 
 
 def pr_shot_items(store, items, config, work_block, repo, open_prs):
-    """Agent PRs whose body shows no picture and no Screenshots section become small ready items: grw.py pr-shots."""
+    """Agent PRs with a visible change whose body shows no picture and no Screenshots section become small ready items:
+    grw.py pr-shots. A PR that changes nothing a person sees owes none; one drafted for pictures anyway gets an item that
+    releases it."""
     handled = {i.get("shots_of") for i in items if i.get("shots_of")}
     found = []
     for pr in open_prs:
         body = pr.get("body") or ""
-        if pr["number"] in handled or image_urls(body) or SHOTS_START in body:
+        owed = SHOTS_OWED in body
+        if pr["number"] in handled or image_urls(body) or (SHOTS_START in body and not owed):
+            continue
+        subject = next((i for i in items if str(i.get("pr")) == str(pr["number"]) and not i.get("shots_of")), {})
+        shown = shows_change(store.profile(), subject, pr_files(repo, pr["number"]))
+        if shown is False and owed:
+            item = new_item(store, items, f"PR #{pr['number']} is not a visible change but waits as a draft for pictures: grw.py pr-shots <id> --pr {pr['number']} marks it ready",
+                            lane=config.get("lane") or work_block.get("issues", {}).get("lane_bug") or "bugs",
+                            source=pr.get("html_url", ""), shots_of=pr["number"], pr_repo=repo,
+                            value=config.get("shots_value", 3), human_min=0, cost="S", triaged=True, untrusted=False)
+            found.append(item["id"])
+        if shown is False or owed:  # owed and visible: the item that opened the draft captures them
             continue
         item = new_item(store, items, f"Show the finished work on PR #{pr['number']}: capture it, push, grw.py pr-shots <id> --pr {pr['number']} --shots <files>",
                         lane=config.get("lane") or work_block.get("issues", {}).get("lane_bug") or "bugs",
@@ -1750,8 +1827,9 @@ def cmd_issue_pr(store, args):
             raise Refused(["with acceptance labels on, a closing keyword in a commit closes the issue when it reaches the default branch: "
                            f"reword these to Moves #N to {gate['label']} (amend the last commit, or rebase and reword, then push the branch with --force-with-lease "
                            "before it has a PR), or squash the branch into one commit without the keyword"] + hits)
-    pictures, uploads = pr_shots(store, item, args, repo, args.branch, owed_ok=True)
-    owed = pictures is None  # no pictures yet: the PR opens as a draft and is not sent for review until pr-shots adds them
+    pictures, uploads = pr_shots(store, item, args, repo, args.branch, owed_ok=True,
+                                 changed=branch_files(store.repo_path(), args.branch, args.base))
+    owed = pictures is None  # a visible change with no pictures yet: a draft, not sent for review until pr-shots adds them
     if owed:
         pictures = owed_block()
     body = (f"{link}\n\n{series}Opened by an AI agent (session `{store.sid}`) for human review. Nothing merges without a person.\n\n"
