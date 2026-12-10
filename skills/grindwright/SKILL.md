@@ -16,7 +16,7 @@ No `profile.json` yet: [set up](references/profile.md#set-up) first. Read on dem
 
 ## The loop
 
-1. `grw.py session start [--budget N]`. Owner free text with the start command, or a direct request, is top priority, road or not: `grw.py add ... --owner-note`. Owner decisions, relayed feedback, PR conflicts: [session start](references/actions.md#session-start).
+1. `grw.py session start [--budget N]`. Owner free text with the start command, or a direct request, is top priority, road or not: `grw.py add ... --owner-note`. Owner decisions, relayed feedback, PR conflicts, pictures your open PRs still owe: [session start](references/actions.md#session-start).
 2. `grw.py next --claim`. It names one action. `work`: if the output has `road_warning`, take only bugs and failing tests; otherwise work on your own branch or as the project says, `checkpoint` and commit often.
    Any other action comes with `read`, its section of [actions.md](references/actions.md): read it, then do it. Discovery looks for real gaps, no busywork.
 3. Finish the item:

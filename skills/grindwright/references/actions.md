@@ -6,7 +6,10 @@ Back to [SKILL.md](../SKILL.md). `grw.py next` names one action; for any action 
 ## Session start
 
 `grw.py session start` syncs answers, renders, leases, and owner comments and merge conflicts on your PRs (`pr-sync`):
-resolve a conflict and push, or comment when a person must decide.
+resolve a conflict and push, or comment when a person must decide. It also raises an item for each open PR that still
+owes its pictures. Do those next, before answers and new tickets (`pr-pictures` in the profile's `order`): capture
+and `pr-shots --shots`, or `--no-shots "<why>"` when nobody sees the change. A PR left a draft for pictures reaches no
+reviewer.
 
 - Owner free text with the start command, or a direct request, is top priority, road or not: `grw.py add ... --owner-note`.
 - Owner decisions: `grind_decisions.py add --words` with the owner's words verbatim.
@@ -25,7 +28,8 @@ Do what the answers say, close the questions, then `grw.py resolve` with a rule 
 ## PR slots
 
 No open PR slot (the cap minus this account's open PRs on GitHub, `pr_slots` in `rank`): code work is deferred, not
-drafted. Work on PR conflicts, owner comments, answers and triage instead.
+drafted. Work on PR conflicts, owner comments, pictures owed on open PRs, answers and triage instead: `next` still
+offers those, since a PR that is already open needs no slot.
 
 ## ask-drafted
 

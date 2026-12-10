@@ -346,10 +346,22 @@ class SyncRaisesPictureItems(VerifyBase):
         self.assertEqual([c for c in self.fake.calls if c[:2] == ("pr", "ready")], [])
         self.assertEqual(self.sync(items), [])
 
-    def test_a_draft_already_owing_pictures_gets_no_second_item(self):
-        store = grw.Store(self.state)
+    def test_a_draft_still_owing_pictures_is_asked_for_them_once_its_session_let_go(self):
+        store, items = grw.Store(self.state), grw.Store(self.state).items()
+        mine = grw_work.find_item(items, self.item)
+        mine["pr"] = "8"
         owed = [{"number": 8, "draft": True, "body": grw_work.owed_block(), "html_url": "https://github.com/o/r/pull/8"}]
-        self.assertEqual(grw_work.pr_shot_items(store, [], {"repo": "o/r"}, {}, "o/r", owed), [])
+        self.assertEqual(mine["state"], "running")  # the session that opened the draft is still on it
+        self.assertEqual(grw_work.pr_shot_items(store, items, {"repo": "o/r"}, {}, "o/r", owed), [])
+        mine["state"] = "waiting-on-human"
+        found = grw_work.pr_shot_items(store, items, {"repo": "o/r"}, {}, "o/r", owed)
+        self.assertEqual(len(found), 1)
+        row = grw_work.find_item(items, found[0])
+        self.assertEqual((row["shots_of"], row["state"]), (8, "ready"))
+        self.assertIn("still owes its pictures", row["title"])
+        self.assertIn("--no-shots", row["title"])
+        self.assertEqual([c for c in self.fake.calls if c[:2] == ("pr", "ready")], [])
+        self.assertEqual(grw_work.pr_shot_items(store, items, {"repo": "o/r"}, {}, "o/r", owed), [])
 
     def test_a_pr_already_a_draft_is_left_as_it_is(self):
         items = []

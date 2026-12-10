@@ -102,7 +102,9 @@ the work, then:
 - PRs already waiting on review: `pr-sync` files one small ready item (`shots_of`, value 3, `work.prs.shots_value`)
   for each open agent PR whose body shows neither. A plainly visible one is turned back into a draft
   (`gh pr ready --undo`) until `pr-shots` marks it ready again; a PR already a draft for another reason, such as an
-  askwright hold, is left as it is. Any other PR stays in review while the item asks what it shows.
+  askwright hold, is left as it is. Any other PR stays in review while the item asks what it shows. A draft that
+  still owes its pictures gets an item too, once the session that opened it is no longer working it, so the next
+  session is handed the capture and the draft does not wait for good.
   `work.prs.shots: false` turns this off.
 
 ### Pictures that no longer load

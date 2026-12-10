@@ -425,7 +425,8 @@ def handled_elsewhere(item, sid):
     return bool(held) and held.get("session") != sid and parse_time(held["until"]) > now()
 
 
-ORDER = ("owner-note", "pr-conflicts", "pr-comments", "answers", "handoff", "tickets", "other")
+ORDER = ("owner-note", "pr-conflicts", "pr-comments", "pr-pictures", "answers", "handoff", "tickets", "other")
+OPEN_PR_KEYS = ("conflict_of", "review_of", "shots_of", "images_of")  # work on a PR that is already open: it needs no new slot
 
 
 def order_of(profile):
@@ -443,6 +444,8 @@ def category(entry, item):
         return "pr-conflicts"
     if item.get("review_of"):
         return "pr-comments"
+    if item.get("shots_of") or item.get("images_of"):
+        return "pr-pictures"
     named = {"act-on-answers": "answers", "continue-handoff": "handoff"}.get(entry["action"])
     return named or ("tickets" if item.get("issue") else "other")
 
@@ -558,7 +561,7 @@ def select(profile, road, items, events, session, hosts_alive=None, hosts_idle=(
             entry["action"] = "analyse"
             entry["score"] = round(score * 0.5 + 1, 3)
             entry["why"] = ["costs people and barely moves the project: necessary? cut? what can be shaved off first?"] + why
-        if slots is not None and slots["free"] <= 0 and entry["action"] == "work":
+        if slots is not None and slots["free"] <= 0 and entry["action"] == "work" and not any(item.get(k) for k in OPEN_PR_KEYS):
             deferred.append({"id": item["id"], "title": item["title"], "why": [slot_text(slots)]})
             continue
         entry["category"] = category(entry, item)
@@ -914,7 +917,7 @@ def cmd_list(store, args):
     return {"items": items}
 
 
-NO_SLOT_TEXT = "no new code until a PR merges or closes; do other work (PR conflicts, owner comments, answers, triage)"
+NO_SLOT_TEXT = "no new code until a PR merges or closes; do other work (PR conflicts, owner comments, pictures owed on open PRs, answers, triage)"
 
 
 def slot_text(slots):

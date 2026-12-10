@@ -1475,17 +1475,25 @@ def pr_image_items(store, items, config, work_block, repo, open_prs, authors):
 
 
 def pr_shot_items(store, items, config, work_block, repo, open_prs):
-    """Agent PRs whose body shows no picture and no Screenshots section become small ready items: grw.py pr-shots. Only a
-    plainly visible one is turned back into a draft; any other stays in review while an agent says what it shows."""
+    """Agent PRs whose body shows no picture and no Screenshots reason become small ready items: grw.py pr-shots. Only a
+    plainly visible one is turned back into a draft; any other stays in review while an agent says what it shows. A
+    draft still owing its pictures is asked for them too, once the session that opened it has let it go: otherwise
+    nothing asks again and it waits for good."""
     handled = {i.get("shots_of") for i in items if i.get("shots_of")}
     found = []
     for pr in open_prs:
         body = pr.get("body") or ""
-        if pr["number"] in handled or image_urls(body) or SHOTS_START in body:
+        owed = SHOTS_OWED in body
+        if pr["number"] in handled or image_urls(body) or (SHOTS_START in body and not owed):
             continue
         subject = next((i for i in items if str(i.get("pr")) == str(pr["number"]) and not i.get("shots_of")), {})
+        if owed and subject.get("state") == "running":  # the session that opened the draft is still on it
+            continue
         plain = plainly_visible(store.profile(), subject, pr_files(repo, pr["number"]))
-        ask = (f"Show the finished work on PR #{pr['number']}: capture it, push, grw.py pr-shots <id> --pr {pr['number']} --shots <files>"
+        ask = (f"PR #{pr['number']} is a draft that still owes its pictures: capture the finished change, push, grw.py pr-shots <id> "
+               f"--pr {pr['number']} --shots <files>; if nobody sees the change, --no-shots \"<why>\""
+               if owed else
+               f"Show the finished work on PR #{pr['number']}: capture it, push, grw.py pr-shots <id> --pr {pr['number']} --shots <files>"
                if plain else
                f"Say what PR #{pr['number']} shows: grw.py pr-shots <id> --pr {pr['number']} --shots <files> when the change shows on "
                "screen (--shots-later when the pictures follow), --no-shots \"<why>\" when nobody sees it")
@@ -1493,7 +1501,7 @@ def pr_shot_items(store, items, config, work_block, repo, open_prs):
                         lane=config.get("lane") or work_block.get("issues", {}).get("lane_bug") or "bugs",
                         source=pr.get("html_url", ""), shots_of=pr["number"], pr_repo=repo,
                         value=config.get("shots_value", 3), human_min=0, cost="S", triaged=True, untrusted=False)
-        if plain and not pr.get("draft"):  # a draft for another reason (an askwright hold) is left as it is
+        if plain and not owed and not pr.get("draft"):  # a draft for another reason (an askwright hold) is left as it is
             try:
                 gh("pr", "ready", str(pr["number"]), "-R", repo, "--undo")
                 item["shots_owed"] = str(pr["number"])
