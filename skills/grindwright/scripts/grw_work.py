@@ -406,24 +406,29 @@ def review_steps(store, items, item, hold, pr=None):
 
 SHOTS_START, SHOTS_END = "<!-- grw-shots -->", "<!-- /grw-shots -->"
 SHOTS_OWED = "<!-- grw-shots-owed -->"
-SHOTS_HOW = ("after the last change, capture what a person sees change (a GIF when it moves; before and after stills otherwise) "
-             "and pass --shots <files>: they are uploaded to the PR as attachments (gh --attach), nothing is committed; on a lane "
-             "that is not visible, when nothing a person sees changed (refactor, tests, docs, CI), pass --no-shots \"<why>\", "
-             "which the PR shows")
+SHOTS_HOW = ("a change a person sees on screen owes pictures, code included (UI scale, layout, text, menus, art, a behaviour "
+             "in play): after the last change, capture it (a GIF when it moves; before and after stills otherwise) and pass "
+             "--shots <files>: they are uploaded to the PR as attachments (gh --attach), nothing is committed. A change nobody "
+             "sees (build configuration, platform support, a refactor, tests, docs, CI) owes none, even when a line of text is "
+             "reworded along the way: pass --no-shots \"<why>\", which the PR shows")
+SAY_SHOTS = ("say what this PR shows, since its lane and changed files do not settle it: --shots <files> when the change shows "
+             "on screen, --shots-later when it does and the pictures follow (the PR is a draft until then), "
+             "--no-shots \"<why>\" when nobody sees it")
 ATTACH_GH = (2, 99, 0)  # gh --attach on pr create, pr edit and comments (GitHub changelog 2026-09-01)
 CANNOT_CAPTURE = "cannot capture them: ask the owner how on askwright (grw.py wait-human {id} --set <set> --person <who>); the PR stays a draft"
 # Lanes whose changes a reviewer sees. A lane may set "visible": true|false in the profile to override its kind.
 VISIBLE_KINDS = ("art", "animation", "video", "model", "juice", "edit", "ui", "feel", "marketing", "demo")
 
 
-# The owner's rule (PR 136, 2026-12-06): only a PR with a visible component owes pictures; "If it's a change that is not
-# visible, it is exempt." A code lane cannot tell a UI change from build configuration, so the PR's changed files decide.
-# A profile replaces this list with "visible_paths" (globs; one without a slash matches the file name).
+# The owner's rule (PR 136, 2026-12-06): a PR with a visible change is a draft until it shows it; "If it's a change that
+# is not visible, it is exempt." The files below are plainly visible whatever the lane: a PR that changes one owes
+# pictures and cannot pass --no-shots. A profile adds its own with "visible_paths" (globs; one without a slash matches
+# the file name), such as the folders of UI built in code. No list can say that a code change shows nothing, so a PR
+# with no such file is never decided here: the agent says which it is, and the PR shows the answer.
 VISIBLE_PATHS = ("*.png", "*.jpg", "*.jpeg", "*.gif", "*.webp", "*.svg", "*.psd", "*.ttf", "*.otf", "*.mp4", "*.webm",
                  "*.uxml", "*.uss", "*.css", "*.scss", "*.html", "*.tsx", "*.jsx", "*.vue", "*.svelte",
                  "*.unity", "*.prefab", "*.anim", "*.controller", "*.mat", "*.shader", "*.shadergraph",
                  "*.tscn", "*.tres", "*.gdshader")
-NOT_VISIBLE = "not a visible change: no changed file is a picture, UI, scene or other visible path"
 
 
 def visible(profile, item):
@@ -432,7 +437,7 @@ def visible(profile, item):
 
 
 def visible_files(profile, files):
-    patterns = [p.lower() for p in (profile.get("visible_paths") or VISIBLE_PATHS)]
+    patterns = [p.lower() for p in (*VISIBLE_PATHS, *(profile.get("visible_paths") or ()))]
 
     def matches(path):
         path = path.lower().replace("\\", "/")
@@ -441,14 +446,10 @@ def visible_files(profile, files):
     return [f for f in files if matches(f)]
 
 
-def shows_change(profile, item, changed):
-    """True when a person sees the change (a visible lane, or a changed file on a visible path), False when not, None
-    when the changed files are unknown."""
-    if visible(profile, item):
-        return True
-    if changed is None:
-        return None
-    return bool(visible_files(profile, changed))
+def plainly_visible(profile, item, changed):
+    """True when the lane or a changed file settles that a person sees the change. False settles nothing: the files are
+    unknown, or they are code and data that may or may not show."""
+    return visible(profile, item) or bool(visible_files(profile, changed or []))
 
 
 def branch_files(repo_dir, branch, base=None):
@@ -465,7 +466,7 @@ def branch_files(repo_dir, branch, base=None):
 def pr_files(repo, pr):
     try:
         out = gh("pr", "diff", str(pr), "-R", repo, "--name-only")
-    except Refused:  # GhDown included: unknown, so the PR is treated as it was before
+    except Refused:  # GhDown included: unknown, so only the lane can settle it
         return None
     return [line.strip() for line in (out or "").splitlines() if line.strip()]
 
@@ -568,21 +569,21 @@ def gh_attaching(argv, uploads, stdin):
 
 
 def pr_shots(store, item, args, repo, branch, owed_ok=False, subject=None, changed=None):
-    """Every PR states its pictures: --shots, checked against the branch and uploaded, or --no-shots and why (changes a
-    person does not see only). A PR whose changed files show nothing gets NOT_VISIBLE without being asked. Returns
-    (section, uploads), or (None, []) when owed_ok and a visible change has neither: the caller opens a draft."""
-    files, why = shot_names(args), (getattr(args, "no_shots", None) or "").strip()
-    if files and why:
-        raise Refused(["give --shots or --no-shots, not both"])
-    shown = shows_change(store.profile(), subject or item, changed)
-    if why and shown:
+    """Every PR states its pictures: --shots, checked against the branch and uploaded; --no-shots and why, for a change
+    nobody sees (refused on a visible lane or a visible changed file); or --shots-later, when they follow. Returns
+    (section, uploads), or (None, []) when the pictures are owed: the caller opens a draft. Only a plainly visible PR
+    is owed without being told so; nothing else is decided for the agent, in either direction."""
+    files, why, later = shot_names(args), (getattr(args, "no_shots", None) or "").strip(), bool(getattr(args, "shots_later", False))
+    if bool(files) + bool(why) + later > 1:
+        raise Refused(["give one of --shots, --shots-later and --no-shots"])
+    plain = plainly_visible(store.profile(), subject or item, changed)
+    if why and plain:
         raise Refused([no_shots_refusal(subject or item, store.profile(), changed)])
-    if not files and not why and shown is False:
-        why = NOT_VISIBLE
     if not files and not why:
-        if owed_ok:
+        if owed_ok and (later or plain):
             return None, []
-        raise Refused(["every PR shows its finished work: " + SHOTS_HOW, CANNOT_CAPTURE.format(id=item["id"])])
+        say = "this PR shows a visible change (its lane, or a changed file), so it owes pictures: --shots <files>" if plain else SAY_SHOTS
+        raise Refused([say, SHOTS_HOW, CANNOT_CAPTURE.format(id=item["id"])])
     allow = getattr(args, "allow_stale", None)
     tip = branch_tip(store.repo_path(), branch) if branch else None
     kept = check_pr_shots(store.repo_path(), tip, files, allow)
@@ -614,20 +615,17 @@ def shots_owed(store, item, repo, pr):
     if image_urls(body) or (SHOTS_START in body and SHOTS_OWED not in body):
         item["shots_pr"] = str(pr)
         return
-    if shows_change(store.profile(), item, pr_files(repo, pr)) is False:
-        if str(item.get("shots_owed")) == str(pr) or SHOTS_OWED in body:  # drafted for pictures it never owed
-            raise Refused([f"PR #{pr} is {NOT_VISIBLE}, but it is still a draft owing pictures: grw.py pr-shots {item['id']} --pr {pr} "
-                           "says so in the PR and marks it ready; then repeat this command"])
-        item["shots_pr"] = str(pr)
-        return
-    raise Refused([f"PR #{pr} is not ready for review until it shows the finished change: capture it, push, then "
-                   f"grw.py pr-shots {item['id']} --pr {pr} --shots <files>, which marks it ready; then repeat this command",
-                   CANNOT_CAPTURE.format(id=item["id"]), "every PR shows its finished work: " + SHOTS_HOW])
+    lead = ("is not ready for review until it shows the finished change" if SHOTS_OWED in body or str(item.get("shots_owed")) == str(pr)
+            else "does not say what it shows, so no person is asked to look yet")
+    raise Refused([f"PR #{pr} {lead}: when the change shows on screen, capture it, push, then grw.py pr-shots {item['id']} --pr {pr} "
+                   f"--shots <files>; when nobody sees it, grw.py pr-shots {item['id']} --pr {pr} --no-shots \"<why>\". Either marks "
+                   "a PR drafted for pictures ready; then repeat this command", CANNOT_CAPTURE.format(id=item["id"]), SHOTS_HOW])
 
 
 def shot_flags(p):
     p.add_argument("--shots", action="append", help="pictures of the finished change, uploaded to the PR with gh --attach (gh 2.99.0+): repo-relative or absolute paths, or URLs, comma-separated or repeated")
     p.add_argument("--no-shots", help="nothing a person sees changed: why (the PR shows it)")
+    p.add_argument("--shots-later", action="store_true", help="the change shows on screen and the pictures follow: the PR is a draft until pr-shots --shots")
     p.add_argument("--allow-stale", help="keep shots taken before the last commit to the work, and say why")
 
 
@@ -643,7 +641,20 @@ def cmd_pr_shots(store, args):
     subject = next((i for i in items if str(i.get("pr")) == pr and not i.get("shots_of")), item)
     view = json.loads(gh("pr", "view", pr, "-R", repo, "--json", "body,headRefName,isDraft") or "{}")
     changed = None if shot_names(args) else pr_files(repo, pr)
-    block, uploads = pr_shots(store, item, args, repo, view.get("headRefName"), subject=subject, changed=changed)
+    block, uploads = pr_shots(store, item, args, repo, view.get("headRefName"), owed_ok=bool(getattr(args, "shots_later", False)),
+                              subject=subject, changed=changed)
+    if block is None:  # --shots-later: the change shows on screen, so the PR waits as a draft for its pictures
+        gh("pr", "edit", pr, "-R", repo, "--body-file", "-", stdin=with_section(view.get("body", ""), SHOTS_START, SHOTS_END, owed_block()))
+        if not view.get("isDraft"):
+            gh("pr", "ready", pr, "-R", repo, "--undo")
+        item["shots_owed"] = pr
+        item.pop("shots_pr", None)
+        touch(item)
+        store.save_items(items)
+        store.event("shots-owed", id=item["id"], pr=pr)
+        return {"id": item["id"], "pr": pr, "shots": "owed", "draft": True,
+                "next": f"capture the finished change, push, then grw.py pr-shots {item['id']} --pr {pr} --shots <files>, which marks it ready; "
+                        + CANNOT_CAPTURE.format(id=item["id"])}
     refuse_banned(store, block, "PR text")
     gh_attaching(("pr", "edit", pr, "-R", repo, "--body-file", "-"), uploads,
                  with_section(view.get("body", ""), SHOTS_START, SHOTS_END, block))
@@ -1464,31 +1475,25 @@ def pr_image_items(store, items, config, work_block, repo, open_prs, authors):
 
 
 def pr_shot_items(store, items, config, work_block, repo, open_prs):
-    """Agent PRs with a visible change whose body shows no picture and no Screenshots section become small ready items:
-    grw.py pr-shots. A PR that changes nothing a person sees owes none; one drafted for pictures anyway gets an item that
-    releases it."""
+    """Agent PRs whose body shows no picture and no Screenshots section become small ready items: grw.py pr-shots. Only a
+    plainly visible one is turned back into a draft; any other stays in review while an agent says what it shows."""
     handled = {i.get("shots_of") for i in items if i.get("shots_of")}
     found = []
     for pr in open_prs:
         body = pr.get("body") or ""
-        owed = SHOTS_OWED in body
-        if pr["number"] in handled or image_urls(body) or (SHOTS_START in body and not owed):
+        if pr["number"] in handled or image_urls(body) or SHOTS_START in body:
             continue
         subject = next((i for i in items if str(i.get("pr")) == str(pr["number"]) and not i.get("shots_of")), {})
-        shown = shows_change(store.profile(), subject, pr_files(repo, pr["number"]))
-        if shown is False and owed:
-            item = new_item(store, items, f"PR #{pr['number']} is not a visible change but waits as a draft for pictures: grw.py pr-shots <id> --pr {pr['number']} marks it ready",
-                            lane=config.get("lane") or work_block.get("issues", {}).get("lane_bug") or "bugs",
-                            source=pr.get("html_url", ""), shots_of=pr["number"], pr_repo=repo,
-                            value=config.get("shots_value", 3), human_min=0, cost="S", triaged=True, untrusted=False)
-            found.append(item["id"])
-        if shown is False or owed:  # owed and visible: the item that opened the draft captures them
-            continue
-        item = new_item(store, items, f"Show the finished work on PR #{pr['number']}: capture it, push, grw.py pr-shots <id> --pr {pr['number']} --shots <files>",
+        plain = plainly_visible(store.profile(), subject, pr_files(repo, pr["number"]))
+        ask = (f"Show the finished work on PR #{pr['number']}: capture it, push, grw.py pr-shots <id> --pr {pr['number']} --shots <files>"
+               if plain else
+               f"Say what PR #{pr['number']} shows: grw.py pr-shots <id> --pr {pr['number']} --shots <files> when the change shows on "
+               "screen (--shots-later when the pictures follow), --no-shots \"<why>\" when nobody sees it")
+        item = new_item(store, items, ask,
                         lane=config.get("lane") or work_block.get("issues", {}).get("lane_bug") or "bugs",
                         source=pr.get("html_url", ""), shots_of=pr["number"], pr_repo=repo,
                         value=config.get("shots_value", 3), human_min=0, cost="S", triaged=True, untrusted=False)
-        if not pr.get("draft"):  # a draft for another reason (an askwright hold) is left as it is
+        if plain and not pr.get("draft"):  # a draft for another reason (an askwright hold) is left as it is
             try:
                 gh("pr", "ready", str(pr["number"]), "-R", repo, "--undo")
                 item["shots_owed"] = str(pr["number"])
@@ -1829,7 +1834,7 @@ def cmd_issue_pr(store, args):
                            "before it has a PR), or squash the branch into one commit without the keyword"] + hits)
     pictures, uploads = pr_shots(store, item, args, repo, args.branch, owed_ok=True,
                                  changed=branch_files(store.repo_path(), args.branch, args.base))
-    owed = pictures is None  # a visible change with no pictures yet: a draft, not sent for review until pr-shots adds them
+    owed = pictures is None  # a visible change, pictures to follow: a draft, not sent for review until pr-shots adds them
     if owed:
         pictures = owed_block()
     body = (f"{link}\n\n{series}Opened by an AI agent (session `{store.sid}`) for human review. Nothing merges without a person.\n\n"

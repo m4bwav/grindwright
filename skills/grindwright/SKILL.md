@@ -24,7 +24,7 @@ No `profile.json` yet: [set up](references/profile.md#set-up) first. Read on dem
      Use the highest it passed. Only `human` proves it is good; never call machine-checked work fun or finished.
      Approved specs and assets change only with a new approval: `grw.py approved --check` before done.
    - An issue's code: `grw.py issue-pr <id>` (flags below), never `gh pr create`. Then `wait-human --pr N`.
-   - **A PR with a visible change shows it; any other PR owes no pictures** (owner's rule). Changed files decide (`visible_paths`), not the lane. Visible: when work and PR are ready, capture what changes on screen (GIF if it moves), push, `--shots` the files, which gh uploads (2.99.0+; never commit them; other PRs: `pr-shots`). No shots yet: `issue-pr` opens a draft until `pr-shots` adds them; cannot capture: ask on askwright. Not visible: it opens ready, Screenshots "None" ([how](references/loop.md#what-a-reviewer-gets)).
+   - **A PR with a visible change shows it; one nobody sees owes no pictures** (owner's rule). Visible is what a person sees on screen, code included: UI, layout, menus, art, a behaviour in play. Capture it when work and PR are ready (GIF if it moves), push, `--shots` the files, which gh uploads (2.99.0+; never commit them; other PRs: `pr-shots`). Pictures to follow: `--shots-later`, a draft until `pr-shots` adds them; cannot capture: ask on askwright. Nobody sees it (build configuration, refactor, tests, docs): `--no-shots "<why>"`, refused on a visible lane or file ([how](references/loop.md#what-a-reviewer-gets)).
    - `grw.py wait-human <id> --set <askwright set> --person <who>`, which runs the gates. Hand over one inbox link, go to step 2.
    - `grw.py wait-machine <id> --done-file <path> --why ...`, with the render detached. Go to step 2.
 4. Failed pass: `grw.py redo <id> "<what was wrong>"`.
@@ -40,8 +40,8 @@ Do not run `--help`; the commands are here.
 add "<title>" --lane L --source S --value 1-5 [--human-min N] [--cost S|M|L] [--appetite N] [--person P] [--owner-note]
 done <id> --evidence E --oracle R [--provenance P]   log "<title>" --lane L --source S --evidence E --oracle R
 wait-human <id> --set S --person P        wait-human <id> --pr N --person P        wait-machine <id> --done-file F --why W
-issue-pr <id> --branch B --title T --why W --why-not N --evidence E --verify "<step>" --shots F|--no-shots W
-pr-shots <id> --pr N --shots F|--no-shots W
+issue-pr <id> --branch B --title T --why W --why-not N --evidence E --verify "<step>" --shots F|--shots-later|--no-shots W
+pr-shots <id> --pr N --shots F|--shots-later|--no-shots W
 hold <id> --evidence E [--person P]   checkpoint <id> "<note>" [--hill up|top|down]   redo <id> "<note>"   reject "<finding>" --why W
 ```
 
