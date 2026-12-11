@@ -445,5 +445,103 @@ class Acceptance(Base):
         self.assertEqual(self.run_grw("issue-sync")[1]["held"], [])
 
 
+
+HOW = "on the test machine's editor, per the project's testing doc"
+
+
+class AcceptanceTests(Acceptance):
+    """Issues waiting for acceptance get a test item, ranked last; issue-tested labels a pass and never closes."""
+
+    def setUp(self):
+        super().setUp()
+        self.set_acceptance(enabled=True, test={"how": HOW})
+
+    def items_now(self):
+        return {i["accept_test_of"]: i for i in grw.Store(self.state).items() if i.get("accept_test_of")}
+
+    def waiting(self, *more):
+        self.fake.issues = [issue(1, "Crash", ("bug", "ready for acceptance", *more))]
+        return self.run_grw("issue-sync")[1]
+
+    def test_an_issue_waiting_for_acceptance_gets_one_test_item_that_says_how_to_test(self):
+        report = self.waiting()
+        item = self.items_now()[1]
+        self.assertEqual(report["acceptance_tests"]["new"], [item["id"]])
+        self.assertIn(HOW, item["goal"])
+        self.assertNotIn("issue", item)  # the issue's own item stays the one sync tracks
+        self.assertEqual(self.run_grw("issue-sync")[1]["acceptance_tests"]["new"], [])
+
+    def test_nothing_is_tested_without_how_or_with_the_tested_label_or_a_human_only_label(self):
+        self.set_acceptance(enabled=True, test={"label": "tested in editor"})
+        self.assertNotIn("acceptance_tests", self.waiting())
+        self.set_acceptance(enabled=True, test={"how": HOW})
+        self.waiting("tested in editor")
+        self.waiting("needs-human")
+        self.assertEqual(self.items_now(), {})
+
+    def test_an_issue_labelled_in_this_sync_is_tested_too(self):
+        self.fake.issues = [issue(1, "Crash")]
+        self.fake.closed_prs = [pr(5, "Moves #1 to ready for acceptance")]
+        report = self.run_grw("issue-sync")[1]
+        self.assertEqual(report["acceptance"]["labelled"], [1])
+        self.assertEqual(list(self.items_now()), [1])
+
+    def test_it_ranks_after_every_other_kind_of_work_and_needs_no_pr_slot(self):
+        self.waiting()
+        other = self.add("Discovered gap")
+        ranked = self.run_grw("rank", "--no-probe")[1]["ranked"]
+        self.assertEqual([r["id"] for r in ranked], [other, self.items_now()[1]["id"]])
+        self.assertEqual((ranked[-1]["category"], ranked[-1]["action"]), ("acceptance-tests", "test-acceptance"))
+        self.run_grw("done", other, "--evidence", "e", "--oracle", "none")
+        got = self.run_grw("next", "--claim", "--no-probe")[1]
+        self.assertEqual(got["next"]["read"].split("#")[1], "test-acceptance")
+        self.assertEqual(self.items_now()[1]["state"], "running")
+
+    def test_a_pass_adds_the_tested_label_and_comments_but_never_closes(self):
+        self.waiting()
+        code, out = self.run_grw("issue-tested", "1", "--evidence", "played the steps; 12/12 tests")
+        self.assertEqual((code, out["outcome"]), (0, "passed"))
+        self.assertEqual(self.fake.edits()[-1][-2:], ("--add-label", "tested in editor"))
+        self.assertIn("**Tested.**", self.fake.stdin[self.fake.calls.index(self.fake.comments_posted()[-1])])
+        self.assertFalse([c for c in self.fake.calls if c[:2] == ("issue", "close")])
+        self.assertEqual(self.items_now()[1]["state"], "done")
+        self.waiting("tested in editor")
+        self.assertEqual([i["state"] for i in self.items_now().values()], ["done"])
+
+    def test_a_failure_comments_what_failed_adds_no_label_and_waits_for_a_person(self):
+        self.waiting()
+        out = self.run_grw("issue-tested", "1", "--failed", "the map does not open", "--evidence", "step 2")[1]
+        self.assertEqual(out["outcome"], "failed")
+        self.assertEqual(self.fake.edits(), [])
+        self.assertEqual(self.items_now()[1]["state"], "waiting-on-human")
+        self.assertEqual(self.waiting()["acceptance_tests"]["new"], [])
+
+    def test_blocked_posts_nothing_and_comes_back_after_retry_hours(self):
+        self.set_acceptance(enabled=True, test={"how": HOW, "retry_hours": 0})
+        self.waiting()
+        out = self.run_grw("issue-tested", "1", "--blocked", "the test machine does not answer")[1]
+        self.assertEqual(out["outcome"], "blocked")
+        self.assertEqual((self.fake.edits(), self.fake.comments_posted()), ([], []))
+        self.assertEqual(self.items_now()[1]["state"], "waiting-on-machine")
+        self.assertEqual(len(self.waiting()["acceptance_tests"]["retry"]), 1)
+        self.assertEqual(self.items_now()[1]["state"], "ready")
+
+    def test_taking_the_acceptance_label_off_drops_the_test(self):
+        self.waiting()
+        self.fake.issues = [issue(1, "Crash", ("bug",))]
+        self.assertEqual(len(self.run_grw("issue-sync")[1]["acceptance_tests"]["dropped"]), 1)
+        self.assertEqual(self.items_now()[1]["state"], "dropped")
+
+    def test_a_pass_is_refused_once_the_issue_no_longer_waits(self):
+        self.waiting()
+        self.fake.issues = [issue(1, "Crash", ("bug",))]
+        self.assertEqual(self.run_grw("issue-tested", "1", "--evidence", "e")[0], 2)
+        self.assertEqual(self.fake.edits(), [])
+
+    def test_the_claim_key_is_the_issue_test_not_the_issue(self):
+        import grw_remote
+        self.assertEqual(grw_remote.key_for({"id": "g1", "title": "t", "accept_test_of": 7}), "accept-7")
+
+
 if __name__ == "__main__":
     unittest.main()
