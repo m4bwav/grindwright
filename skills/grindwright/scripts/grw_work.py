@@ -1133,7 +1133,7 @@ def cmd_issue_acceptance(store, args):
 
 # --- Acceptance tests: the agent tests work waiting for acceptance, the way the project says, before a person does ----
 
-ACCEPTANCE_TEST = {"label": "tested in editor", "how": "", "comment": True, "retry_hours": 6}
+ACCEPTANCE_TEST = {"label": "tested live", "how": "", "comment": True, "retry_hours": 6}
 TESTED_DESCRIPTION = "Every acceptance test passed in the project's test setup; a person still checks and closes the issue"
 
 

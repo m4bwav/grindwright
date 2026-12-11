@@ -472,10 +472,10 @@ class AcceptanceTests(Acceptance):
         self.assertEqual(self.run_grw("issue-sync")[1]["acceptance_tests"]["new"], [])
 
     def test_nothing_is_tested_without_how_or_with_the_tested_label_or_a_human_only_label(self):
-        self.set_acceptance(enabled=True, test={"label": "tested in editor"})
+        self.set_acceptance(enabled=True, test={"label": "tested live"})
         self.assertNotIn("acceptance_tests", self.waiting())
         self.set_acceptance(enabled=True, test={"how": HOW})
-        self.waiting("tested in editor")
+        self.waiting("tested live")
         self.waiting("needs-human")
         self.assertEqual(self.items_now(), {})
 
@@ -501,12 +501,18 @@ class AcceptanceTests(Acceptance):
         self.waiting()
         code, out = self.run_grw("issue-tested", "1", "--evidence", "played the steps; 12/12 tests")
         self.assertEqual((code, out["outcome"]), (0, "passed"))
-        self.assertEqual(self.fake.edits()[-1][-2:], ("--add-label", "tested in editor"))
+        self.assertEqual(self.fake.edits()[-1][-2:], ("--add-label", "tested live"))
         self.assertIn("**Tested.**", self.fake.stdin[self.fake.calls.index(self.fake.comments_posted()[-1])])
         self.assertFalse([c for c in self.fake.calls if c[:2] == ("issue", "close")])
         self.assertEqual(self.items_now()[1]["state"], "done")
-        self.waiting("tested in editor")
+        self.waiting("tested live")
         self.assertEqual([i["state"] for i in self.items_now().values()], ["done"])
+
+    def test_the_profile_names_its_own_tested_label(self):
+        self.set_acceptance(enabled=True, test={"how": HOW, "label": "tested in editor"})
+        self.waiting()
+        self.run_grw("issue-tested", "1", "--evidence", "played the steps")
+        self.assertEqual(self.fake.edits()[-1][-2:], ("--add-label", "tested in editor"))
 
     def test_a_failure_comments_what_failed_adds_no_label_and_waits_for_a_person(self):
         self.waiting()

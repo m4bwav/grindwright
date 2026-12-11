@@ -55,7 +55,7 @@ that editor, that doc. Never on another machine or another way because the named
 2. Follow every verification step and run the tests the project names for that area. Watch what a person would see.
 3. Record it with `grw.py issue-tested <id>`:
    - every step and test passed: `--evidence "<where, what ran, what you saw>"`. It adds the tested label (default
-     `tested in editor`) and comments the evidence. The issue stays open with its acceptance label: a person still
+     `tested live`) and comments the evidence. The issue stays open with its acceptance label: a person still
      checks it and closes it.
    - anything failed: `--failed "<what failed>" --evidence "<what ran>"`. It comments, adds no label and waits for a
      person. A clear regression can also become a bug ticket.
@@ -63,7 +63,7 @@ that editor, that doc. Never on another machine or another way because the named
      else): `--blocked "<why>"`. Nothing is posted; the item comes back after `retry_hours` (default 6).
 
 Sync drops an item that is not running once the issue is closed, gets the tested label, or loses the acceptance label.
-Settings: `"test": {"how": "...", "label": "tested in editor", "comment": true, "retry_hours": 6}`; without `how` nothing is filed.
+Settings: `"test": {"how": "...", "label": "tested live", "comment": true, "retry_hours": 6}`; without `how` nothing is filed.
 
 ## analyse
 
