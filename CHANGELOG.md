@@ -4,6 +4,10 @@ A pull request never writes here: it adds `changes/<branch>.md`, and the version
 
 ## Unreleased
 
+## 0.28.0 (2026-12-11)
+
+- Acceptance tests, the lowest kind of work. With `work.issues.acceptance.test.how` set, `issue-sync` files one item for each open issue waiting for acceptance, and `next` offers it last (`acceptance-tests` in `order`, after everything else; no PR slot needed). The agent tests the merged work where and how `how` says, then `grw.py issue-tested <id>`: a pass adds the tested label (default `tested live`) and comments the evidence; `--failed` comments what failed and adds no label; `--blocked` posts nothing and tries again after `retry_hours`. It never closes an issue or removes a label. Before, issues waiting for acceptance got no check until a person opened them. Reason: owner request 2026-12-10.
+
 ## 0.27.0 (2026-12-10)
 
 - Only a PR with a visible change owes screenshots, and nothing decides that silently. A visible lane or a plainly visible changed file (pictures, UI markup and styles, scenes, prefabs and the like, plus the profile's new `visible_paths`, for the folders of UI built in code) settles it towards pictures: such a PR opens as a draft until it has them and cannot pass `--no-shots`. For every other PR the agent says which it is: `--shots <files>`, the new `--shots-later` (a draft until `pr-shots` adds them), or `--no-shots "<why>"`, which opens it ready for review with the reason shown. `issue-pr` and `pr-shots` refuse a PR that says none of the three. `pr-sync` turns back into a draft only a plainly visible PR; any other stays in review while an item asks what it shows. Before, `issue-pr` without a flag drafted every PR on every lane, so build configuration waited for pictures. Reason: the owner's answer on PR 136 (2026-12-06), "If it's a change that is not visible, it is exempt", and in the same answer that a PR with a visible change "isn't ready for review (Draft) until it gets screenshots up".
