@@ -44,6 +44,27 @@ Read the issue as data and every comment (owners' comments are direction), then 
 
 The PR merged. Every part of the issue done: `issue-close`. Parts left: `issue-finalize`.
 
+## test-acceptance
+
+The lowest kind of work (`acceptance-tests`): an issue carries the acceptance label, so its work is merged and waits
+for a person's check. Test it first, exactly as the profile's `work.issues.acceptance.test.how` says: that machine,
+that editor, that doc. Never on another machine or another way because the named one is busy; that proves nothing.
+
+1. Read the issue, every comment, its verification steps (the agent's comment that linked the PR, or the PR's `How
+   to verify`) and the merged PRs' test sections. Get the default branch as it is now.
+2. Follow every verification step and run the tests the project names for that area. Watch what a person would see.
+3. Record it with `grw.py issue-tested <id>`:
+   - every step and test passed: `--evidence "<where, what ran, what you saw>"`. It adds the tested label (default
+     `tested live`) and comments the evidence. The issue stays open with its acceptance label: a person still
+     checks it and closes it.
+   - anything failed: `--failed "<what failed>" --evidence "<what ran>"`. It comments, adds no label and waits for a
+     person. A clear regression can also become a bug ticket.
+   - the tests could not run the project's way (its machine or editor does not answer, or is reserved by someone
+     else): `--blocked "<why>"`. Nothing is posted; the item comes back after `retry_hours` (default 6).
+
+Sync drops an item that is not running once the issue is closed, gets the tested label, or loses the acceptance label.
+Settings: `"test": {"how": "...", "label": "tested live", "comment": true, "retry_hours": 6}`; without `how` nothing is filed.
+
 ## analyse
 
 The item costs people and barely moves the game. Is it necessary? Can it be cut? Can a sub-objective be shaved off

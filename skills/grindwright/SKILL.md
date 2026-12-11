@@ -41,7 +41,7 @@ add "<title>" --lane L --source S --value 1-5 [--human-min N] [--cost S|M|L] [--
 done <id> --evidence E --oracle R [--provenance P]   log "<title>" --lane L --source S --evidence E --oracle R
 wait-human <id> --set S --person P        wait-human <id> --pr N --person P        wait-machine <id> --done-file F --why W
 issue-pr <id> --branch B --title T --why W --why-not N --evidence E --verify "<step>" --shots F|--shots-later|--no-shots W
-pr-shots <id> --pr N --shots F|--shots-later|--no-shots W
+pr-shots <id> --pr N --shots F|--shots-later|--no-shots W        issue-tested <id> --evidence E [--failed W | --blocked W]
 hold <id> --evidence E [--person P]   checkpoint <id> "<note>" [--hill up|top|down]   redo <id> "<note>"   reject "<finding>" --why W
 ```
 

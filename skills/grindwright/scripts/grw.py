@@ -425,7 +425,7 @@ def handled_elsewhere(item, sid):
     return bool(held) and held.get("session") != sid and parse_time(held["until"]) > now()
 
 
-ORDER = ("owner-note", "pr-conflicts", "pr-comments", "pr-pictures", "answers", "handoff", "tickets", "other")
+ORDER = ("owner-note", "pr-conflicts", "pr-comments", "pr-pictures", "answers", "handoff", "tickets", "other", "acceptance-tests")
 OPEN_PR_KEYS = ("conflict_of", "review_of", "shots_of", "images_of")  # work on a PR that is already open: it needs no new slot
 
 
@@ -446,6 +446,8 @@ def category(entry, item):
         return "pr-comments"
     if item.get("shots_of") or item.get("images_of"):
         return "pr-pictures"
+    if item.get("accept_test_of"):
+        return "acceptance-tests"
     named = {"act-on-answers": "answers", "continue-handoff": "handoff"}.get(entry["action"])
     return named or ("tickets" if item.get("issue") else "other")
 
@@ -545,6 +547,9 @@ def select(profile, road, items, events, session, hosts_alive=None, hosts_idle=(
         elif item.get("owner_note"):
             entry["action"] = "act-on-owner-note"
             entry["why"] = ["the owner said this at session start: it outranks the queue"] + why
+        elif item.get("accept_test_of"):
+            entry["action"] = "test-acceptance"
+            entry["why"] = [f"#{item['accept_test_of']} waits for acceptance: test its merged work the way the profile's acceptance.test.how says, then issue-tested"] + why
         elif item.get("closeout"):
             entry["action"] = "close-out-issue"
             entry["why"] = [f"PR #{item.get('merged_pr')} merged and no open PR names the issue: compare the issue and every comment with what merged; wholly done: issue-close; parts left: issue-finalize"] + why
@@ -578,8 +583,8 @@ def select(profile, road, items, events, session, hosts_alive=None, hosts_idle=(
     rank = order_of(profile)
     ranked.sort(key=lambda e: (rank[e["category"]], e.get("priority", grw_work.PRIORITY_DEFAULT), -e["score"], e["id"]))
     capped.sort(key=lambda e: (e.get("priority", grw_work.PRIORITY_DEFAULT), -e["score"], e["id"]))
-    if not ranked and (discovered or quiet):
-        ranked, capped = capped, []
+    if all(e["category"] == "acceptance-tests" for e in ranked) and (discovered or quiet):  # the lowest category waits for capped work too
+        ranked, capped = capped + ranked, []
     return {"ranked": ranked, "deferred": deferred, "capped": capped, "discovered": discovered}
 
 
@@ -1002,7 +1007,7 @@ ACTIONS_DOC = "references/actions.md"
 ACTION_SECTIONS = {"act-on-owner-note": "act-on-owner-note", "act-on-answers": "act-on-answers", "ask-drafted": "ask-drafted",
                    "triage-issue": "triage-issue", "close-out-issue": "close-out-issue", "analyse": "analyse",
                    "change-route": "change-route", "discover": "discover", "survey": "survey", "stop": "stop",
-                   "continue-stale": "continue", "continue-handoff": "continue"}
+                   "continue-stale": "continue", "continue-handoff": "continue", "test-acceptance": "test-acceptance"}
 
 
 def cmd_next(store, args):
@@ -1027,7 +1032,7 @@ def next_answer(store, args):
             answer["new_work"] = "off: only owner-driven items rank; discover, survey, ticket and proposals are refused"
         if not store.road().get("confirmed"):
             answer["road_warning"] = "road not confirmed: put it to the owner; until then only work every road includes (bugs, failing tests)"
-        elif getattr(args, "claim", False) and top.get("action") in ("work", "draft"):
+        elif getattr(args, "claim", False) and top.get("action") in ("work", "draft", "test-acceptance"):
             answer["claimed"] = cmd_claim(store, argparse.Namespace(id=top["id"], new_route=None))
         elif getattr(args, "claim", False) and store.sid != SOLO:
             hold_for_session(store, top["id"])
@@ -1189,7 +1194,7 @@ def grw_remote_claim(store, item, items, args):
     block = grw_remote.config(store)
     if not block:
         return None
-    if block.get("ticket_first") and not (item.get("issue") or item.get("review_of") or item.get("conflict_of")):
+    if block.get("ticket_first") and not (item.get("issue") or item.get("review_of") or item.get("conflict_of") or item.get("accept_test_of")):
         raise Refused(["ticket_first: file this as an issue first (ticket), so the other computers see it, then claim the issue's item"])
     in_review = grw_remote.pr_holding(store, block, item)
     if in_review:

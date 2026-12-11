@@ -870,6 +870,9 @@ def issue_sync(store, items):
             report["acceptance"] = acceptance_pass(store, items, rows)
         except Refused as failed:  # a labelling failure must not lose the new items above
             report["acceptance"] = {"error": failed.reasons}
+    if acceptance_test(config)["enabled"]:
+        labelled = (report.get("acceptance") or {}).get("labelled") or []
+        report["acceptance_tests"] = acceptance_test_items(store, items, config, rows, labelled)
     return report
 
 
@@ -1038,10 +1041,10 @@ def pull(repo, key, known):
     return data if isinstance(data, dict) else {}
 
 
-def create_label(repo, label):
+def create_label(repo, label, description="Work merged; waiting for a person's acceptance check"):
     """Without --force: an existing label, a person's colour and description included, is left as it is."""
     try:
-        gh("label", "create", label, "-R", repo, "--color", "0e8a16", "--description", "Work merged; waiting for a person's acceptance check")
+        gh("label", "create", label, "-R", repo, "--color", "0e8a16", "--description", description)
     except Refused:
         pass
 
@@ -1126,6 +1129,124 @@ def cmd_issue_acceptance(store, args):
     if not args.dry_run:
         store.save_items(items)
     return report
+
+
+# --- Acceptance tests: the agent tests work waiting for acceptance, the way the project says, before a person does ----
+
+ACCEPTANCE_TEST = {"label": "tested live", "how": "", "comment": True, "retry_hours": 6}
+TESTED_DESCRIPTION = "Every acceptance test passed in the project's test setup; a person still checks and closes the issue"
+
+
+def acceptance_test(config):
+    """The acceptance block's `test` settings over the defaults. On only while acceptance labels are on and `how` says
+    where and how the project tests (its machine, editor, doc), since a test run any other way proves nothing."""
+    gate = acceptance(config)
+    block = dict(ACCEPTANCE_TEST)
+    block.update(gate.get("test") or {})
+    block["enabled"] = bool(gate["enabled"] and str(block.get("how") or "").strip())
+    return block
+
+
+def awaiting_test(row, config, extra=()):
+    """An open issue with the acceptance label, no tested label yet, and no skip or human-only label."""
+    names = {l["name"].lower() for l in row.get("labels", [])} | {n.lower() for n in extra}
+    held = {s.lower() for s in config.get("skip_labels", SKIP_LABELS)} | {s.lower() for s in config.get("human_only_labels", HUMAN_ONLY_LABELS)}
+    return acceptance(config)["label"].lower() in names and acceptance_test(config)["label"].lower() not in names and not held & names
+
+
+def acceptance_test_items(store, items, config, rows, labelled=()):
+    """One item per issue waiting for acceptance, to test its merged work as `acceptance.test.how` says. It ranks last
+    (`acceptance-tests`). The tested label, a closed issue, or the acceptance label taken off ends an item that is not
+    running; a test that could not run comes back after `retry_hours`."""
+    block, repo = acceptance_test(config), config["repo"]
+    waiting = [acceptance(config)["label"]]
+    due = {r["number"]: r for r in rows if awaiting_test(r, config, waiting if r["number"] in labelled else ())}
+    report = {"new": [], "dropped": [], "retry": []}
+    live = {}
+    for item in items:
+        if not item.get("accept_test_of") or item["state"] in ("done", "dropped") or item.get("issue_repo", repo) != repo:
+            continue
+        number = item["accept_test_of"]
+        live[number] = item
+        if number not in due and item["state"] != "running":
+            item.update({"state": "dropped", "evidence": f"issue #{number} is no longer waiting for an acceptance test", "finished": stamp()})
+            touch(item)
+            report["dropped"].append(item["id"])
+        elif item["state"] == "waiting-on-machine" and item.get("retry_after", "") <= stamp():
+            item["state"] = "ready"
+            item.pop("waits_for", None)
+            item.pop("retry_after", None)
+            touch(item)
+            report["retry"].append(item["id"])
+    floor = store.profile().get("min_value", 2)
+    for number, row in sorted(due.items()):
+        if number in live:
+            continue
+        item = new_item(store, items, f"Acceptance test #{number} {row['title'][:90]}", lane=block.get("lane") or lane_for(config, "bug"),
+                        source=row["html_url"], accept_test_of=number, issue_repo=repo, value=max(block.get("value", floor), floor),
+                        human_min=0, cost="M", triaged=True, untrusted=False,
+                        goal=f"Test the merged work on #{number} the way the project says ({block['how']}): its verification steps "
+                             "and tests, then grw.py issue-tested <id> --evidence \"...\" (--failed or --blocked when it did not pass)")
+        report["new"].append(item["id"])
+    return report
+
+
+def test_item(items, item_id):
+    """Takes the ledger id or the issue number (42 or #42)."""
+    number = str(item_id).lstrip("#")
+    for item in items:
+        if item["id"] == item_id and not item.get("accept_test_of"):
+            raise Refused([f"{item_id} is not an acceptance-test item"])
+        if item["id"] == item_id or (number.isdigit() and item.get("accept_test_of") == int(number) and item["state"] not in ("done", "dropped")):
+            return item
+    raise Refused([f"no open acceptance-test item for {item_id}: issue-sync files one per issue waiting for acceptance"])
+
+
+def cmd_issue_tested(store, args):
+    """Record an acceptance test: passed adds the tested label, failed comments what failed, blocked tries again later.
+    Never closes the issue and never removes a label: the person who checks it does that."""
+    config = work(store, "issues")
+    block = acceptance_test(config)
+    if not block["enabled"]:
+        raise Refused(['acceptance tests are off: set "work.issues.acceptance.test.how" to where and how the project tests'])
+    if args.failed and args.blocked:
+        raise Refused(["say one outcome: passed (no flag), --failed or --blocked"])
+    items = store.items()
+    item = test_item(items, args.id)
+    repo, number, label = config["repo"], item["accept_test_of"], block["label"]
+    if args.blocked:
+        until = (dt.datetime.now() + dt.timedelta(hours=block["retry_hours"])).isoformat(timespec="seconds")
+        item.update({"state": "waiting-on-machine", "waits_for": f"tests could not run: {args.blocked}", "retry_after": until})
+        item.pop("lease_until", None)
+        touch(item)
+        store.save_items(items)
+        store.event("acceptance-test", id=item["id"], issue=number, outcome="blocked")
+        return {"id": item["id"], "issue": number, "outcome": "blocked", "retry_after": until, "reminder": "nothing was posted; select other work"}
+    if not args.evidence:
+        raise Refused(["say what you ran and what you saw: --evidence"])
+    row = gh_json(f"repos/{repo}/issues/{number}")
+    if not isinstance(row, dict) or row.get("state") != "open" or not awaiting_test(row, config):
+        raise Refused([f"#{number} is no longer open and waiting for an acceptance test: grw.py drop {item['id']}"])
+    if args.failed:
+        url = post_issue_comment(store, repo, number, f"**Acceptance test failed.** {args.failed}\n\n**What I ran:** {args.evidence}\n\n"
+                                 f"I did not add the `{label}` label. The issue keeps its `{acceptance(config)['label']}` label for a person to decide.")
+        item.update({"state": "waiting-on-human", "waits_for": f"a person to read the failed acceptance test on #{number}",
+                     "evidence": f"failed: {args.failed}; ran: {args.evidence}"})
+        outcome = "failed"
+    else:
+        create_label(repo, label, TESTED_DESCRIPTION)
+        gh("issue", "edit", str(number), "-R", repo, "--add-label", label)
+        url = None
+        if block.get("comment", True):
+            url = post_issue_comment(store, repo, number, f"**Tested.** Every acceptance test passed. {args.evidence}\n\n"
+                                     f"I added the `{label}` label. The issue stays open for a person's acceptance check; I do not close issues.")
+        item.update({"state": "done", "evidence": f"labelled {label}: {args.evidence}", "oracle": "tests", "finished": stamp()})
+        outcome = "passed"
+    item.pop("lease_until", None)
+    touch(item)
+    store.save_items(items)
+    store.event("acceptance-test", id=item["id"], issue=number, outcome=outcome)
+    return {"id": item["id"], "issue": number, "outcome": outcome, "comment": url}
 
 
 PR_TRUST = ("OWNER",)
@@ -2170,6 +2291,11 @@ def add_parsers(add):
     add("issue-sync", cmd_issue_sync, "pull GitHub issues into the ledger")
     p = add("issue-acceptance", cmd_issue_acceptance, "label open issues whose PRs all merged for a person's acceptance check; never closes")
     p.add_argument("--dry-run", action="store_true", help="list what would be labelled; change nothing")
+    p = add("issue-tested", cmd_issue_tested, "an acceptance test ran: passed adds the tested label; --failed comments; --blocked tries later")
+    p.add_argument("id", help="the acceptance-test item, or the issue number")
+    p.add_argument("--evidence", help="what you ran, where, and what you saw")
+    p.add_argument("--failed", help="what failed; the issue gets a comment and no label")
+    p.add_argument("--blocked", help="why the tests could not run the project's way; nothing is posted")
     p = add("pr-sync", cmd_pr_sync, "owner comments on open agent PRs become items to address")
     p.add_argument("--full", action="store_true", help="read every open PR again, also those that have not moved since the last sync")
     p = add("issue-accept", cmd_issue_accept, "triage says an agent can fix it: make it normal work")

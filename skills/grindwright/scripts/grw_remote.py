@@ -49,6 +49,8 @@ def key_for(item):
     pr = item.get("review_of") or item.get("conflict_of")
     if pr:
         return f"pr-{pr}"
+    if item.get("accept_test_of"):
+        return f"accept-{item['accept_test_of']}"
     return "t-" + grw_work.key_of(item.get("title", item["id"]))
 
 
