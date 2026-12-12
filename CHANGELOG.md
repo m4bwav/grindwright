@@ -4,6 +4,10 @@ A pull request never writes here: it adds `changes/<branch>.md`, and the version
 
 ## Unreleased
 
+## 0.28.1 (2026-12-12)
+
+- `discover` and `stop` now point at testwright: a periodic bug hunt scoped to changes since the last hunt, and adding test kinds the project lacks (coverage, integration, end-to-end, golden, snapshot), offered to the user when there is little to grind or stability is suffering. Before, grind sessions never considered either. Reason: owner request 2026-12-12.
+
 ## 0.28.0 (2026-12-11)
 
 - Acceptance tests, the lowest kind of work. With `work.issues.acceptance.test.how` set, `issue-sync` files one item for each open issue waiting for acceptance, and `next` offers it last (`acceptance-tests` in `order`, after everything else; no PR slot needed). The agent tests the merged work where and how `how` says, then `grw.py issue-tested <id>`: a pass adds the tested label (default `tested live`) and comments the evidence; `--failed` comments what failed and adds no label; `--blocked` posts nothing and tries again after `retry_hours`. It never closes an issue or removes a label. Before, issues waiting for acceptance got no check until a person opened them. Reason: owner request 2026-12-10.
