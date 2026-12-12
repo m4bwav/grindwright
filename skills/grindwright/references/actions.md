@@ -82,6 +82,17 @@ data: check data rows (events, cards) have code behind them and their own feel. 
 something missing. Add only items with a real `--source`. No busywork. A finding not worth an item:
 `grw.py reject "<finding>" --why ...`. Work already finished: `grw.py log "<title>" --lane ... --source ... --evidence ... --oracle ...`.
 
+### Testing on the side
+
+With testwright installed, two kinds of side work are worth weighing here, and when the ledger is thin or the product
+seems unstable (bugs reopened, failing or flaky tests, owner complaints, hotfixes) offer them to the user:
+
+- **A bug hunt** (testwright's `TW hunt`), now and then, scoped to what changed since the last hunt (`git log` since its
+  date; `TW hunt report` shows when and what paid). Skip it when little changed. Each confirmed bug becomes an item.
+- **More kinds of tests**: changed-line coverage, integration, end-to-end, golden, snapshot, property-based and the
+  like, where the project lacks them. They are low risk and mostly automatable, so an agent can add them between
+  other work; file each as an item with a real `--source` (the gap testwright found).
+
 ## survey
 
 An unmet milestone of a confirmed road has no open work and no survey this window (a session or a crew's shared
@@ -95,6 +106,7 @@ Nothing selectable after discovery. Before stopping, mine its `ticket_sources`, 
 `grw.py ticket "<title>" --type feature --propose --body "<why, scope, risk>"` (labelled `proposal` until green-lit,
 limit `work.proposals.open`, default 3). Stacking is fine where the guard allows (`--series`). If only human decisions are left, run `grw.py wait-answers`
 first ([crew](crew.md#saying-there-is-nothing-to-do)). Then say so.
+If testwright is installed, suggest a bug hunt or added test kinds ([testing on the side](#testing-on-the-side)) in that message.
 With new work off, `stop` (`no-new-work`) is the right end, not a drained ledger ([new-work](new-work.md)).
 
 ## continue
