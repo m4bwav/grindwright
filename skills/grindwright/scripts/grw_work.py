@@ -1416,6 +1416,25 @@ def forget_pr_count(store):
         pass
 
 
+MERGEABLE_TRIES, MERGEABLE_WAIT = 4, 5
+
+
+def settle_mergeability(store, repo, numbers, config):
+    """GitHub works out mergeability only when asked, so after the base branch moves the first read of every PR says
+    None. Ask again a few seconds later, in this same sync: the only sync of a run is often the one at session start,
+    and a conflict left for "the next sync" waited a whole night (2026-12-12, eleven PRs)."""
+    tries, wait = config.get("mergeable_tries", MERGEABLE_TRIES), config.get("mergeable_wait", MERGEABLE_WAIT)
+    pending = [n for n in numbers if pull_detail(store, repo, n).get("mergeable") is None]
+    for _ in range(tries):
+        if not pending:
+            return
+        time.sleep(wait)
+        memo = store.__dict__.setdefault("_memo", {})
+        for number in pending:
+            memo[("pull", repo, int(number))] = gh_json(f"repos/{repo}/pulls/{number}")
+        pending = [n for n in pending if pull_detail(store, repo, n).get("mergeable") is None]
+
+
 def pr_conflicts(store, items, config, work_block, repo, open_prs):
     """Agent PRs GitHub reports as conflicting ("dirty") become ready items: merge the base in, resolve, push to the PR
     branch, or explain on the PR why a person must decide. Keyed by head and base sha, so a handled or explained
@@ -1423,11 +1442,12 @@ def pr_conflicts(store, items, config, work_block, repo, open_prs):
     found = []
     open_items = {i["conflict_of"]: i for i in items if i.get("conflict_of") and i["state"] not in ("done", "dropped")}
     handled = {i.get("conflict_key") for i in items if i.get("conflict_of")}
+    settle_mergeability(store, repo, [pr["number"] for pr in open_prs], config)
     for pr in open_prs:
         number = pr["number"]
         detail = pull_detail(store, repo, number)
         if detail.get("mergeable") is not False or detail.get("mergeable_state") != "dirty":
-            continue  # None means GitHub is still computing; the next sync sees it
+            continue  # still None after settling: the next sync sees it
         key = f"{detail['head']['sha']}..{detail['base']['sha']}"
         if number in open_items or key in handled:
             continue
