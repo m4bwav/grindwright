@@ -58,12 +58,14 @@ that editor, that doc. Never on another machine or another way because the named
      `tested live`) and comments the evidence. The issue stays open with its acceptance label: a person still
      checks it and closes it.
    - anything failed: `--failed "<what failed>" --evidence "<what ran>"`. It comments, adds no label and waits for a
-     person. A clear regression can also become a bug ticket.
+     person. With `"on_failure": "remove-label"` it also takes the acceptance label off, so the issue goes back to
+     triage. A clear regression can also become a bug ticket.
    - the tests could not run the project's way (its machine or editor does not answer, or is reserved by someone
      else): `--blocked "<why>"`. Nothing is posted; the item comes back after `retry_hours` (default 6).
 
 Sync drops an item that is not running once the issue is closed, gets the tested label, or loses the acceptance label.
-Settings: `"test": {"how": "...", "label": "tested live", "comment": true, "retry_hours": 6}`; without `how` nothing is filed.
+Settings: `"test": {"how": "...", "label": "tested live", "comment": true, "retry_hours": 6, "on_failure": "comment"}`
+(`on_failure`: `comment` or `remove-label`); without `how` nothing is filed.
 
 ## analyse
 

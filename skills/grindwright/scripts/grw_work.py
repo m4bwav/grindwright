@@ -1133,7 +1133,7 @@ def cmd_issue_acceptance(store, args):
 
 # --- Acceptance tests: the agent tests work waiting for acceptance, the way the project says, before a person does ----
 
-ACCEPTANCE_TEST = {"label": "tested live", "how": "", "comment": True, "retry_hours": 6}
+ACCEPTANCE_TEST = {"label": "tested live", "how": "", "comment": True, "retry_hours": 6, "on_failure": "comment"}
 TESTED_DESCRIPTION = "Every acceptance test passed in the project's test setup; a person still checks and closes the issue"
 
 
@@ -1203,8 +1203,9 @@ def test_item(items, item_id):
 
 
 def cmd_issue_tested(store, args):
-    """Record an acceptance test: passed adds the tested label, failed comments what failed, blocked tries again later.
-    Never closes the issue and never removes a label: the person who checks it does that."""
+    """Record an acceptance test: passed adds the tested label, failed comments what failed (and, with `on_failure`
+    "remove-label", takes the acceptance label off so the issue goes back to triage), blocked tries again later.
+    Never closes the issue: the person who checks it does that."""
     config = work(store, "issues")
     block = acceptance_test(config)
     if not block["enabled"]:
@@ -1227,7 +1228,15 @@ def cmd_issue_tested(store, args):
     row = gh_json(f"repos/{repo}/issues/{number}")
     if not isinstance(row, dict) or row.get("state") != "open" or not awaiting_test(row, config):
         raise Refused([f"#{number} is no longer open and waiting for an acceptance test: grw.py drop {item['id']}"])
-    if args.failed:
+    if args.failed and block["on_failure"] == "remove-label":
+        waiting_label = acceptance(config)["label"]
+        url = post_issue_comment(store, repo, number, f"**Acceptance test failed.** {args.failed}\n\n**What I ran:** {args.evidence}\n\n"
+                                 f"I took off the `{waiting_label}` label, so the issue goes back to triage for a fix.")
+        gh("issue", "edit", str(number), "-R", repo, "--remove-label", waiting_label)
+        item.update({"state": "dropped", "evidence": f"failed, {waiting_label} taken off: {args.failed}; ran: {args.evidence}",
+                     "finished": stamp()})
+        outcome = "failed"
+    elif args.failed:
         url = post_issue_comment(store, repo, number, f"**Acceptance test failed.** {args.failed}\n\n**What I ran:** {args.evidence}\n\n"
                                  f"I did not add the `{label}` label. The issue keeps its `{acceptance(config)['label']}` label for a person to decide.")
         item.update({"state": "waiting-on-human", "waits_for": f"a person to read the failed acceptance test on #{number}",
