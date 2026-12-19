@@ -19,3 +19,10 @@ Full survey with sources: `ai-docs/research/2026-11-03-autonomous-indie-dev-surv
 
 ## Search plan
 Subject: the beat `indie-ai-games` signals and its "Unattended indie dev" searches. Tooling: Claude Code headless, hooks and permissions docs; the `env-vars` page and the `errors` page section "Tune retry behavior" (long pages: fetch with an offset); `--bare` default change in the CHANGELOG. Practice: Beads releases, Gas Town, game studio templates; arXiv "agentic PRs" review AIDev. Testing: evergreen-test; the plugin-evals docs page; claude-code GitHub issues on `-p` exit codes.
+
+### R-20261219-1 · 2026-12-19 · From Code to Playable Systems: CEGame-Bench for Long-Horizon Game Creation Agents
+- Summary: Benchmark across Defold, Godot, Roblox, Unity, Unreal: a successful build does not mean the game launches, can be finished and saves. For grindwright: done means launch, finish and reload-save checks, not a green build.
+- Track: subject
+- Sources: https://arxiv.org/abs/2610.26098
+- Magnitude: minor
+- Applied: none (note from the institutions backfill, technique-harvest candidates/inst-2026-backfill-b2-keepers.json)
