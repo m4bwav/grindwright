@@ -1739,6 +1739,33 @@ def cmd_drop(store, args):
     return {"id": item["id"], "state": "dropped"}
 
 
+PR_LESSON_VERDICTS = ("smooth", "already", "lesson", "kept-private")
+
+
+def pr_lessons_due(items, since):
+    """Items whose PR merged since `since` and have no pr_lesson verdict yet: rework hides lessons."""
+    return [i["id"] for i in items if i.get("state") == "done" and (i.get("pr") or i.get("merged_pr"))
+            and not i.get("pr_lesson") and i.get("finished", "") >= since]
+
+
+def cmd_pr_lesson(store, args):
+    """Record the lesson triage of a merged PR; with no id, list the ones this session still owes."""
+    items = store.items()
+    if not args.id:
+        since = store.session().get("started", "")
+        return {"due": pr_lessons_due(items, since)}
+    if args.verdict not in PR_LESSON_VERDICTS:
+        raise Refused([f"--verdict is one of {', '.join(PR_LESSON_VERDICTS)}"])
+    if args.verdict in ("lesson", "kept-private") and not args.note:
+        raise Refused(["say where the lesson went: --note '<plugin or project file>'"])
+    item = find_item(items, args.id)
+    item["pr_lesson"] = {"verdict": args.verdict, "note": args.note, "ts": stamp()}
+    touch(item)
+    store.save_items(items)
+    store.event("pr_lesson", id=item["id"], pr=item.get("pr") or item.get("merged_pr"), verdict=args.verdict, note=args.note)
+    return {"id": item["id"], "pr_lesson": args.verdict}
+
+
 def cmd_queue(store, args):
     profile, items = store.profile(), store.items()
     people = {}
@@ -2025,6 +2052,12 @@ def cmd_session(store, args):
         raise Refused(verdict["why"], **verdict)
     started = session.get("started", "")
     made = [e for e in store.events() if e.get("ts", "") >= started and e["type"] in ("done", "asked", "detached", "resolved", "redo", "drafted")]
+    untriaged = pr_lessons_due(store.items(), started)
+    if untriaged and not args.force:
+        raise Refused([f"merged PRs not yet triaged for lessons: {', '.join(untriaged)}. Per PR: `hw.py own OWNER/REPO "
+                       "--pr N` (harvestwright) says already harvested, smooth, or worth a lesson; harvest a lesson "
+                       "(leak test: no product specifics in public plugins), then `grw.py pr-lesson <id> --verdict "
+                       "smooth|already|lesson|kept-private`: references/loop.md#learn-from-merged-prs"], untriaged=untriaged)
     if made and not (args.lesson or args.no_lessons):
         raise Refused(["say what this session learned before ending: --lesson '<plugin or project>: <lesson> -> <where it went>' "
                        "(repeatable), or --no-lessons '<why nothing>'. Lessons about a plugin you used (pixelwright, artwright, "
@@ -2588,6 +2621,11 @@ def build_parser():
     p.add_argument("finding")
     p.add_argument("--source")
     p.add_argument("--why", required=True)
+
+    p = add("pr-lesson", cmd_pr_lesson, "triage a merged PR for lessons; no id lists the ones due")
+    p.add_argument("id", nargs="?")
+    p.add_argument("--verdict")
+    p.add_argument("--note", help="where the lesson went")
 
     p = add("drop", cmd_drop)
     p.add_argument("id")
