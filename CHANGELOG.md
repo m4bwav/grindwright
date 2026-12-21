@@ -4,6 +4,11 @@ A pull request never writes here: it adds `changes/<branch>.md`, and the version
 
 ## Unreleased
 
+## 0.29.1 (2026-12-21)
+
+- `chaining.md`: exit 0 from `claude -p` does not mean background work finished (the 10-minute cap, the stderr line to search for, the variable that moves it), what exit 1 from an unchecked auto mode action means, and where a usage-limit wait shows in `stream-json`. Reason: scheduled research refresh, R-20261221-1 and R-20261221-2.
+- `loop.md`, "Oracle ladder": scripted play covers a mid-game and an end state, not only the opening. Reason: R-20261221-3.
+
 ## 0.29.0 (2026-12-21)
 
 - `grw.py pr-lesson`: every PR merged in a session gets a lesson triage (already harvested, smooth, lesson, kept-private) before `session end`, as the lowest-priority step: only once nothing else is selectable, skipped by `--force` or a usage-limit pause. PRs with several pushes or review rounds mean the first attempt was wrong; their lesson lands in a plugin, or in the project's own docs when it would give away product specifics. Uses harvestwright's `hw.py own --pr`. Reason: owner request; lessons from back-and-forth on merged PRs were being lost.
