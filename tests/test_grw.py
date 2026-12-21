@@ -771,6 +771,22 @@ class Crash(Base):
         ended = self.grw("session", "end", "--no-probe", "--lesson", "artwright: judge missed halos -> its LEARNINGS")
         self.assertTrue(ended["ended"])
 
+    def test_merged_pr_owes_a_lesson_triage_last(self):
+        self.grw("session", "start")
+        self.grw("log", "fixed a crash", "--lane", "code", "--source", "playtest", "--evidence", "boots", "--oracle", "boot")
+        path = self.state / "ledger.jsonl"
+        rows = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+        rows[-1]["pr"] = 12
+        path.write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
+        item = rows[-1]["id"]
+        self.grw("discover", "--no-gh")
+        self.assertEqual(self.grw("pr-lesson")["due"], [item])
+        self.grw("session", "end", "--no-probe", "--no-lessons", "x", expect=2)
+        self.grw("pr-lesson", item, "--verdict", "lesson", expect=2)  # needs --note
+        self.grw("pr-lesson", item, "--verdict", "smooth")
+        self.assertEqual(self.grw("pr-lesson")["due"], [])
+        self.assertTrue(self.grw("session", "end", "--no-probe", "--no-lessons", "x")["ended"])
+
     def test_session_cannot_end_while_work_is_selectable(self):
         self.add("work", 4)
         self.grw("session", "start")

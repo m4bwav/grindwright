@@ -191,6 +191,18 @@ A grind is only as good as the plugins it drives, so every session leaves them b
 
 `grw.py session end` refuses after a session that made something until it gets `--lesson "<plugin or project>: <lesson> -> <where it went>"` (repeatable) or `--no-lessons "<why>"`. Then evergreen-wrapup (chainwright runs it as every chained session's last step) harvests the transcript for anything missed and sends it to the same homes. The lessons are kept in the session_end event for the run report.
 
+## Learn from merged PRs
+
+Lowest priority of all grind work: it comes up only when nothing else is selectable, just before the session ends, and a usage-limit pause or `session end --force` skips it (the next session's end picks it up). A PR that merged this session and has no lesson verdict holds `session end` until triaged. `grw.py pr-lesson` lists them.
+
+Per PR, `hw.py own OWNER/REPO --pr N` (harvestwright) counts pushes, comments and change requests:
+
+- **Already harvested** (a lesson was taken before it closed): `grw.py pr-lesson <id> --verdict already`.
+- **Smooth** (one push, no discussion): nothing to learn. `--verdict smooth`.
+- **Rework** (several pushes, review rounds, change requests): the first attempt was wrong, so there is a lesson. Read the PR with its comments, name what was tried first and what worked, land it as in [Learn from the work](#learn-from-the-work), then `--verdict lesson --note "<where it went>"`. When the lesson only makes sense with the product's specifics (its mechanics, names, tuning, plans), keep it in the project's own docs: `--verdict kept-private --note ...`. A public plugin gets only the general half, never anything a competitor could learn the product from.
+
+Without harvestwright, judge the same three cases from `gh pr view N --comments` and the commit count.
+
 ## Session end and limits
 
 Only files and commits survive. Commit at each checkpoint. On a usage-limit warning: `grw.py checkpoint`, commit,

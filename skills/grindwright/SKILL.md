@@ -30,7 +30,7 @@ No `profile.json` yet: [set up](references/profile.md#set-up) first. Read on dem
 4. Failed pass: `grw.py redo <id> "<what was wrong>"`.
 5. Work you find but leave goes in with `grw.py add` before you stop; a summary line is not a ledger item.
    Repeat until `grw.py session check` allows stopping. It refuses while anything is selectable. Then
-   `grw.py session end --lesson "<plugin>: <lesson> -> <where>"` ([lessons](references/loop.md#learn-from-the-work)), run evergreen-wrapup if installed, update `HANDOFF.md`, and print the same one-line start command.
+   `grw.py session end --lesson "<plugin>: <lesson> -> <where>"` ([lessons](references/loop.md#learn-from-the-work); merged PRs owe a lowest-priority `grw.py pr-lesson` first, [how](references/loop.md#learn-from-merged-prs)), run evergreen-wrapup if installed, update `HANDOFF.md`, and print the same one-line start command.
 
 ## Keep the bookkeeping small
 
