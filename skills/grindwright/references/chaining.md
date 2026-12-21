@@ -27,8 +27,15 @@ Why an outer driver (survey, 2026-11-03, `ai-docs/research/` in the plugin repo)
   session or weekly limit to reset, and `CLAUDE_CODE_RETRY_WATCHDOG_MAX_USAGE_LIMIT_WAIT_MS` fails it at once when the
   reset is further away than that cap. To the driver such a wait looks like a hung session, so leave the watchdog off,
   or keep the cap under `--session-minutes`. Without it, the exit code and output at a limit are still undocumented.
+  With `--output-format stream-json --verbose` such a wait can be seen: the `system/api_retry` event carries `usage_limit.resets_at`
+  (v2.1.348+). The driver uses `json`, so it does not read it.
   The driver's limit detection is a text match on a failed pass (a non-zero exit, or `is_error` in the JSON result,
   which has been reported with exit 0); test it before trusting a long run.
+- Exit 0 does not mean the background work finished (docs read 2026-12-21). After its last turn a session waits 10 idle
+  minutes for subagents and workflows, then drops them and prints `Background tasks still running` on stderr: search
+  the `--log` file for that line. `CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS` moves the cap (`0` waits without one, so only
+  `--session-minutes` ends it). Since v2.1.337 a run whose auto mode could not check an action ends with `is_error`
+  and exit 1: a safety check that did not run, not a game failure.
 
 ## Run report
 

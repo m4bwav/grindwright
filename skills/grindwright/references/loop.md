@@ -179,6 +179,8 @@ or `--new-route` names another way. Never just extend. `add` flags grab-bag titl
 
 Compile, tests, headless boot, scripted play, screenshot diff, human taste. Engine projects: one worktree per session with its own editor, a warm worktree pool, batchmode tests ([engine-verify](engine-verify.md)). Climb as far as the lane allows at the
 cheapest rung that can catch the mistake. A game can run and still be wrong: a green rung proves only what it checks.
+Script play past the opening: agents rebuilding games they could play scored 69.9% on the opening and 45.7% on what comes later
+(GameRecreationBench, arXiv 2611.41733). Cover a mid-game and an end state, from a seed or a save.
 Agents dodge checks, so never weaken a test or a gate to pass, and treat a written excuse as a failure.
 
 ## Learn from the work
