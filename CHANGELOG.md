@@ -4,6 +4,10 @@ A pull request never writes here: it adds `changes/<branch>.md`, and the version
 
 ## Unreleased
 
+## 0.29.0 (2026-12-21)
+
+- `grw.py pr-lesson`: every PR merged in a session gets a lesson triage (already harvested, smooth, lesson, kept-private) before `session end`, as the lowest-priority step: only once nothing else is selectable, skipped by `--force` or a usage-limit pause. PRs with several pushes or review rounds mean the first attempt was wrong; their lesson lands in a plugin, or in the project's own docs when it would give away product specifics. Uses harvestwright's `hw.py own --pr`. Reason: owner request; lessons from back-and-forth on merged PRs were being lost.
+
 ## 0.28.1 (2026-12-12)
 
 - `discover` and `stop` now point at testwright: a periodic bug hunt scoped to changes since the last hunt, and adding test kinds the project lacks (coverage, integration, end-to-end, golden, snapshot), offered to the user when there is little to grind or stability is suffering. Before, grind sessions never considered either. Reason: owner request 2026-12-12.
