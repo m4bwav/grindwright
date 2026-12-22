@@ -32,3 +32,12 @@ Subject: the beat `indie-ai-games` signals and its "Unattended indie dev" search
 - Sources: https://arxiv.org/abs/2610.26098
 - Magnitude: minor
 - Applied: none (note from the institutions backfill, technique-harvest candidates/inst-2026-backfill-b2-keepers.json)
+
+### R-20261222-1 · 2026-12-22 · TimeTravelContainer: forking a warm tool session for each attempt
+- Summary: NVIDIA's rootless container runtime (Apache-2.0, built on gVisor) forks a running Linux container with its processes, memory, files and internal sockets, copy-on-write. The authors report a prepared chip-design session cloned in 1.03 s against 86.5 s for save and reload. For grindwright it is the same idea as the warm worktree pool in engine-verify.md: pay for the slow start once, then give each attempt its own copy.
+- Count the setup before trusting the gain. The paper's best figure, 173 times faster per call, leaves the setup out. From its Table V, assuming each of the 10 calls costs what the single call did, setup costs about one ordinary relaunch on the three large designs (0.93 to 1.00). So one attempt gains nothing (0.97 to 1.06 times), ten gain 8.0 to 9.7 times, and the gain cannot pass the number of attempts by much. A warm start is worth building when several attempts share one starting state.
+- Limits, from its own docs: Linux containers only (Windows through WSL 2), not reviewed as a security boundary, a crash can take down sibling branches, and writable host mounts cannot be forked. So it does not fork a Unity or Unreal editor running on Windows. Not run here.
+- Track: tooling
+- Sources: https://arxiv.org/abs/2611.32255 (full text, v1) · https://github.com/NVlabs/TimeTravelContainer (README and limitations page at 6fc3035)
+- Magnitude: minor
+- Applied: none (note; the warm pool rule stands)
