@@ -4,6 +4,10 @@ A pull request never writes here: it adds `changes/<branch>.md`, and the version
 
 ## Unreleased
 
+## 0.30.1 (2026-12-22)
+
+- RESEARCH: a note on TimeTravelContainer (arXiv 2611.32255), a runtime that forks a warm tool session for each attempt. Reason: it backs the warm worktree pool in engine-verify.md, and its own table shows that a warm start gains nothing for a single attempt.
+
 ## 0.30.0 (2026-12-22)
 
 - `grind_loop.py` marks a pass whose background work was cut. `claude -p` drops subagents and workflows after 10 idle minutes, prints `Background tasks still running` on stderr and exits 0, so such a pass looked complete. It now carries `cut` with that line in the run file, the report says "background work cut", and `--log` names the variable that moves the cap. How a pass counts toward progress is unchanged. Reason: R-20261221-1.
