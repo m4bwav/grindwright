@@ -1,9 +1,12 @@
 #!/usr/bin/env python3
+# harvestwright: ishandutta2007-awesome-agent-orchestration-platforms https://github.com/ishandutta2007/Awesome-Agent-Orchestration-Platforms tier - 2026-12-22 (wind-down before a hard stop, idea from the design notes of its fractal entry https://github.com/plasma-ai/fractal, Apache-2.0, written fresh)
 """Bounded outer driver: run fresh agent sessions on a continue prompt until the ledger says stop.
 
 Each pass starts a new session, so nothing depends on one session's memory. It stops at the first of:
 --max-sessions, --max-hours, the ledger allowing a stop, two sessions in a row that changed nothing,
 or a failure it cannot wait out. A run that looks like a usage limit sleeps and tries again.
+A session cannot see its own time limit, and the one still running at --session-minutes or --max-hours is killed. So each
+session's prompt ends with that time and an earlier one to land by (--wind-down MINUTES sets the gap, 0 leaves the line out).
 
 It installs nothing and schedules nothing. Default is a dry run; --go runs. How long it may run is the
 owner's call, so both bounds are required. After --: the agent command (default claude -p). Standard library only.
@@ -18,6 +21,7 @@ import signal
 import subprocess
 import sys
 import time
+from datetime import datetime
 from pathlib import Path
 
 GRW = Path(__file__).with_name("grw.py")
@@ -229,7 +233,7 @@ def drive(args, sleep, clock):
             allowed = min(allowed, (args.session_minutes + answer_wait(args.state)) * 60)
         began, began_at = clock(), grind_report.stamp()
         try:
-            done = session(command + [prompt], args.cwd, allowed, env)
+            done = session(command + [prompt + time_limit(allowed, getattr(args, "wind_down", None), time.time())], args.cwd, allowed, env)
         except subprocess.TimeoutExpired:
             record(args, began_at, clock() - began, "failed", "")
             return {"ok": False, "stopped": "session-timeout", "seconds": round(allowed), "sessions": sessions}
@@ -268,6 +272,36 @@ def drive(args, sleep, clock):
             return {"ok": False, "stopped": "no-progress", "sessions": sessions}
 
 
+def wind_down_seconds(allowed, minutes=None):
+    """How long before the kill a session should start landing its work: a tenth of its time, 2 to 15 minutes, or as asked.
+
+    Never more than half the session, so a short one still works before it lands.
+    """
+    gap = minutes * 60 if minutes is not None else min(max(allowed / 10, 120), 900)
+    return min(gap, allowed / 2)
+
+
+def time_limit(allowed, minutes, now):
+    """The text that tells a session when it is killed and when to land its work, or "" with --wind-down 0.
+
+    One line on purpose: cmd.exe cuts an argument at its first newline when the agent is a .cmd or .bat wrapper.
+    The times carry their UTC offset, or the hour after the clocks go back would read as the hour before.
+    """
+    gap = wind_down_seconds(allowed, minutes)
+    if gap <= 0:
+        return ""
+
+    def at(seconds):
+        return datetime.fromtimestamp(seconds).astimezone().strftime("%Y-%m-%d %H:%M:%S %z")
+
+    return (f" TIME LIMIT: the driver kills this session at {at(now + allowed)} local time, in the middle of a step "
+            f"if need be. It is {at(now)} now. Work as usual until {at(now + allowed - gap)}: ending earlier because of this limit "
+            "wastes the session. Read the clock along with commands you run anyway, not in a step of its own. From that time on "
+            "start nothing new: record in the ledger and HANDOFF.md where the item stands and the next step, commit that and your work as the "
+            "prompt and the project's rules allow (`git status` shows whether this is a repository), and end. Start no command "
+            "that could still be running at the kill. The prompt's own stop points still hold.")
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("prompt", help="the continue prompt file")
@@ -276,6 +310,7 @@ def main(argv=None):
     parser.add_argument("--max-sessions", type=int, required=True)
     parser.add_argument("--max-hours", type=float, required=True)
     parser.add_argument("--session-minutes", type=float, help="longest one session may run, plus the profile's answer_wait_minutes (default 120; at most 1440, 24 hours); --max-hours always applies")
+    parser.add_argument("--wind-down", type=float, metavar="MINUTES", help="tell each session to start landing its work this long before it is killed (default a tenth of its time, 2 to 15 minutes, never over half of it); 0 tells it nothing")
     parser.add_argument("--limit-wait", type=int, default=1800, help="seconds to sleep on a usage limit")
     parser.add_argument("--max-waits", type=int, default=4)
     parser.add_argument("--require-text", help="text the session output must contain; use the continue prompt's file name (every session prints the start command), not the plugin name, which replies often omit")
@@ -298,6 +333,8 @@ def main(argv=None):
     args.command = command
     if args.finish_at is not None and not 0 < args.finish_at < 1:
         parser.error("--finish-at takes a share between 0 and 1, such as 0.8")
+    if args.wind_down is not None and not 0 <= args.wind_down < float("inf"):  # also refuses nan
+        parser.error("--wind-down takes minutes, 0 or more")
     result = run(args)
     print(json.dumps(result, ensure_ascii=False, indent=1))
     return 0 if result.get("ok") else 2
