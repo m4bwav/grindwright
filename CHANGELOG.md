@@ -181,7 +181,7 @@ A pull request never writes here: it adds `changes/<branch>.md`, and the version
 
 - Who is running. The status page (`grw.py status --serve`) gains a card listing every agent session seen in the project: status (live, recent, possibly stale, claimed with no session seen), the claimed item, branch, worktree, machine, start, time working and time quiet, subagents, and how each row is known. It uses askwright's `agents.py` collector when askwright is installed (sessions that claimed nothing show too); without it, the ledger's running claims show, and the page says sessions that claimed nothing are not listed. A collector failure is said in words, never shown as an empty list. Rows carry titles, ids, branches and times, never message text.
 - A link back to the project's askwright page, shown only when the project is registered there and askwright's hub answers. `grw_status.page(inline)` builds the page with its data inline, so askwright's hub can show it without string-patching.
-- Reason: owner request 2026-11-16: Jennifer wants to see every agent at work in a project before she starts anything, and moving between askwright and grindwright should take one click.
+- Reason: user request 2026-11-16: a second user wants to see every agent at work in a project before starting anything, and moving between askwright and grindwright should take one click.
 
 ## 0.16.0 (2026-11-16)
 
