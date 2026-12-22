@@ -10,7 +10,7 @@ This file is untracked in the shared clone. Commit it with the feature branch, a
 
 Mark, 2026-11-16: "Normally the agents will be working to avoid each other using branches, but sometimes one person won't be around and it will be ok for another grindwrighter (my wife) to continue on the work that another agent has started once it's become apparent that it's stale. And also it would be good to be able to trigger a deliberate handoff in some fashion."
 
-Two grindwrighters (Mark and Jennifer) each run agents. Today a session's claimed item, and an item `paused_by` a session (its work on that session's branch), is left alone by everyone else. `claim --take-over` exists but is a manual escape hatch.
+Two people each run agents on the same project. Today a session's claimed item, and an item `paused_by` a session (its work on that session's branch), is left alone by everyone else. `claim --take-over` exists but is a manual escape hatch.
 
 Deliver:
 
@@ -33,7 +33,7 @@ Deliver:
 4. Tests: stale detection (fresh vs expired vs ambiguous), takeover continues from the branch and records provenance, refusal while the owner is live, handoff from inside a session and from a terminal, selector ranking of handed-off items for the addressee, remote-claim equivalents with the existing fakes. Whole suite stays green.
 5. Docs: CHANGELOG, README section, the reference, dated entry at the top of `ai-docs/HANDOFF.md`, a line in `ai-docs/log.md`. Minor version bump.
 6. Ship by the standing rules: PR, merge once checks pass, tag and release like earlier releases, update the installed copy (releasewright). Wiki owed unless the release routine requires it.
-7. Do not start, stop or take over anything in Mark's or Jennifer's real projects.
+7. Do not start, stop or take over anything in either person's real projects.
 
 ## Report
 
