@@ -1,0 +1,65 @@
+# harvestwright: ishandutta2007-awesome-agent-orchestration-platforms https://github.com/ishandutta2007/Awesome-Agent-Orchestration-Platforms tier - 2026-12-22 (wind-down before a hard stop, idea from the design notes of its fractal entry https://github.com/plasma-ai/fractal, Apache-2.0, written fresh)
+"""grind_loop tells every session when it will be killed and when to start landing its work."""
+import contextlib
+import io
+import re
+import sys
+import unittest
+from datetime import datetime
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import test_grind_loop  # noqa: E402
+
+grind_loop = test_grind_loop.grind_loop
+STAMP = re.compile(r"\d{4}-\d\d-\d\d \d\d:\d\d:\d\d")
+
+
+class WindDown(unittest.TestCase):
+    setUp, grw, fake, go, no_answer_wait = (getattr(test_grind_loop.Loop, name) for name in ("setUp", "grw", "fake", "go", "no_answer_wait"))
+
+    def prompts(self, *more):
+        log = self.root / "prompts.log"
+        self.go(self.fake(f"import sys; open({str(log)!r}, 'a').write(sys.argv[-1].replace(chr(10), ' ') + chr(10))"), *more)
+        return log.read_text(encoding="utf-8").splitlines()
+
+    def times(self, prompt):
+        """(killed, told at, land by) as seconds."""
+        return [datetime.strptime(t, "%Y-%m-%d %H:%M:%S").timestamp() for t in STAMP.findall(prompt)]
+
+    def test_every_session_hears_its_limit(self):
+        self.no_answer_wait()
+        found = self.prompts("--session-minutes", "30")
+        self.assertEqual(len(found), 2)  # the second idle session stops the run
+        for prompt in found:
+            killed, now, land = self.times(prompt)
+            self.assertRegex(prompt, r"^Execute \S+p\.md  TIME LIMIT:")
+            self.assertAlmostEqual(killed - now, 1800, delta=2)
+            self.assertAlmostEqual(killed - land, 180, delta=2)
+
+    def test_the_answer_wait_moves_the_limit(self):
+        killed, now, _ = self.times(self.prompts("--session-minutes", "10", "--max-hours", "5")[0])
+        self.assertAlmostEqual(killed - now, (10 + 120) * 60, delta=5)  # the profile's default wait is 2 hours
+
+    def test_the_gap_can_be_set_or_turned_off(self):
+        killed, _, land = self.times(self.prompts("--wind-down", "7.5")[0])
+        self.assertAlmostEqual(killed - land, 450, delta=2)
+        (self.root / "prompts.log").unlink()
+        self.assertNotIn("TIME LIMIT", self.prompts("--wind-down", "0")[0])
+
+    def test_the_gap_has_a_floor_a_ceiling_and_never_passes_half(self):
+        for allowed, gap in ((600, 120), (3600, 360), (8 * 3600, 900), (60, 30), (0, 0)):
+            with self.subTest(allowed=allowed):
+                self.assertEqual(grind_loop.wind_down_seconds(allowed), gap)
+        self.assertEqual(grind_loop.wind_down_seconds(600, 60), 300)
+
+    def test_bad_minutes_are_refused(self):
+        for bad in ("-1", "nan", "inf"):
+            with self.subTest(minutes=bad), contextlib.redirect_stderr(io.StringIO()) as err:
+                with self.assertRaises(SystemExit):
+                    grind_loop.main(["p.md", "--max-sessions", "1", "--max-hours", "1", "--wind-down", bad])
+                self.assertIn("--wind-down takes minutes", err.getvalue())
+
+
+if __name__ == "__main__":
+    unittest.main()
