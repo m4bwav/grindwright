@@ -4,6 +4,10 @@ A pull request never writes here: it adds `changes/<branch>.md`, and the version
 
 ## Unreleased
 
+## 0.31.0 (2026-12-22)
+
+- `grind_loop.py` tells every session when it will be killed (`--session-minutes` or `--max-hours`) and an earlier time from which it starts nothing new, records where the item stands, commits and ends. The gap is a tenth of the session's time, 2 to 15 minutes; `--wind-down MINUTES` sets it and 0 leaves the paragraph out. Reason: the session still running at the limit was killed mid-step without having known the limit, so its work stayed uncommitted and HANDOFF.md stale. Idea from the design notes of fractal (plasma-ai/fractal, Apache-2.0), written fresh.
+
 ## 0.30.1 (2026-12-22)
 
 - RESEARCH: a note on TimeTravelContainer (arXiv 2611.32255), a runtime that forks a warm tool session for each attempt. Reason: it backs the warm worktree pool in engine-verify.md, and its own table shows that a warm start gains nothing for a single attempt.
