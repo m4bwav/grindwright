@@ -282,15 +282,19 @@ def wind_down_seconds(allowed, minutes=None):
 
 
 def time_limit(allowed, minutes, now):
-    """The paragraph that tells a session when it is killed and when to land its work, or "" with --wind-down 0."""
+    """The text that tells a session when it is killed and when to land its work, or "" with --wind-down 0.
+
+    One line on purpose: cmd.exe cuts an argument at its first newline when the agent is a .cmd or .bat wrapper.
+    The times carry their UTC offset, or the hour after the clocks go back would read as the hour before.
+    """
     gap = wind_down_seconds(allowed, minutes)
     if gap <= 0:
         return ""
 
     def at(seconds):
-        return datetime.fromtimestamp(seconds).strftime("%Y-%m-%d %H:%M:%S")
+        return datetime.fromtimestamp(seconds).astimezone().strftime("%Y-%m-%d %H:%M:%S %z")
 
-    return (chr(10) * 2 + f"TIME LIMIT: the driver kills this session at {at(now + allowed)} local time, in the middle of a step "
+    return (f" TIME LIMIT: the driver kills this session at {at(now + allowed)} local time, in the middle of a step "
             f"if need be. It is {at(now)} now. Work as usual until {at(now + allowed - gap)}: ending earlier because of this limit "
             "wastes the session. Read the clock along with commands you run anyway, not in a step of its own. From that time on "
             "start nothing new: record in the ledger and HANDOFF.md where the item stands and the next step, commit that and your work as the "
