@@ -597,6 +597,8 @@ class PullRequestReviews(Base):
         for name, fn in (("gh", self.fake.run), ("gh_json", self.fake.api)):
             self.addCleanup(setattr, grw_work, name, getattr(grw_work, name))
             setattr(grw_work, name, fn)
+        self.addCleanup(setattr, grw_work, "MERGEABLE_WAIT", grw_work.MERGEABLE_WAIT)
+        grw_work.MERGEABLE_WAIT = 0
 
     def items(self):
         return [i for i in grw.Store(self.state).items() if i.get("review_of")]
@@ -645,6 +647,13 @@ class PullRequestReviews(Base):
         self.fake.prs = [pr(1)]
         self.fake.detail[1] = {"mergeable": None, "mergeable_state": "unknown"}
         self.assertEqual(self.run_grw("pr-sync")[1]["conflicts"], [])
+
+    def test_mergeability_computed_during_the_sync_raises_the_conflict_in_that_sync(self):
+        self.fake.prs = [pr(1)]
+        self.conflict(1)
+        settled, answers, original = self.fake.detail[1], iter([{"mergeable": None, "mergeable_state": "unknown"}]), self.fake.api
+        grw_work.gh_json = lambda path: next(answers, settled) if path.endswith("/pulls/1") else original(path)
+        self.assertEqual(len(self.run_grw("pr-sync")[1]["conflicts"]), 1)
 
 
 class FreshWorktree(unittest.TestCase):

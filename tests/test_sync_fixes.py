@@ -252,6 +252,8 @@ class UnchangedPrs(Base):
         for name, fn in (("gh", self.fake.run), ("gh_json", self.fake.api)):
             self.addCleanup(setattr, grw_work, name, getattr(grw_work, name))
             setattr(grw_work, name, fn)
+        self.addCleanup(setattr, grw_work, "MERGEABLE_WAIT", grw_work.MERGEABLE_WAIT)
+        grw_work.MERGEABLE_WAIT = 0
         self.fake.prs = [moving(1)]
 
     def sync(self, *flags):
