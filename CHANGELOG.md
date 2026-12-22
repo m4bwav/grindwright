@@ -4,6 +4,10 @@ A pull request never writes here: it adds `changes/<branch>.md`, and the version
 
 ## Unreleased
 
+## 0.31.1 (2026-12-22)
+
+- `pr-sync` asks GitHub again, up to 4 times 5 s apart, for any open PR whose mergeability reads unknown, and raises its conflict in that same sync. Before, an unknown PR waited for the next sync, and in a run whose only sync is `session start` that meant never: right after the base branch moves every PR reads unknown, so a night's run raised none of eleven real conflicts. Reason: owner report 2026-12-13.
+
 ## 0.31.0 (2026-12-22)
 
 - `grind_loop.py` tells every session when it will be killed (`--session-minutes` or `--max-hours`) and an earlier time from which it starts nothing new, records where the item stands, commits and ends. The gap is a tenth of the session's time, 2 to 15 minutes; `--wind-down MINUTES` sets it and 0 leaves the paragraph out. Reason: the session still running at the limit was killed mid-step without having known the limit, so its work stayed uncommitted and HANDOFF.md stale. Idea from the design notes of fractal (plasma-ai/fractal, Apache-2.0), written fresh.
