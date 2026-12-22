@@ -60,13 +60,14 @@ class Report(unittest.TestCase):
         run = {"id": "run-test", "project": "Tiny Colony", "started": "2000-01-01T00:00:00", "ended": "2999-01-01T00:00:00",
                "members": [{"member": "m-1", "cwd": str(self.root), "result": {"ok": True, "stopped": "ledger", "why": ["waits on a person"]},
                             "passes": [{"n": 1, "started": "2000-01-01T00:00:00", "seconds": 61, "usd": 1.25, "tokens": 150,
-                                        "outcome": "worked", "session_id": "abc-123"}]}]}
+                                        "outcome": "worked", "session_id": "abc-123", "cut": 'Background tasks still running: "<b>"'}]}]}
         path = self.state / "logs" / "run-test.json"
         grind_report.write_run(path, run)
         result = grind_report.build(self.state, path, use_github=False)
         self.assertTrue(result["ok"])
         page = Path(result["report"]).read_text(encoding="utf-8")
-        for text in ("Tiny Colony run report", "Why it stopped", "the ledger had nothing left", "Paint the mill", "claude --resume abc-123", "$1.25", "<svg"):
+        for text in ("Tiny Colony run report", "Why it stopped", "the ledger had nothing left", "Paint the mill", "claude --resume abc-123", "$1.25", "<svg",
+                     ">worked, background work cut</td>", "running: &quot;&lt;b&gt;&quot;", "pass 1: worked, background work cut"):
             self.assertIn(text, page)
         self.assertIn("m-1: 1 sessions", result["summary"])
 

@@ -152,6 +152,10 @@ def write_run(path, run):
     Path(path).write_bytes((json.dumps(run, indent=1, ensure_ascii=False) + "\n").encode("utf-8"))
 
 
+def outcome_text(p):
+    return (p.get("outcome") or "") + (", background work cut" if p.get("cut") else "")
+
+
 def chain_ledger(run, path):
     """The run as a chainwright ledger (one chain per member), so chain_report.py can draw it."""
     chains = []
@@ -361,7 +365,7 @@ def svg_timeline(run, width=640):
             x0 = left + (width - left - 10) * max(0, span_seconds(start, p.get("started"))) / total
             w = max(2, (width - left - 10) * (p.get("seconds") or span_seconds(p.get("started"), p.get("ended"))) / total)
             color = {"worked": "var(--ok)", "idle": "var(--wait)", "failed": "var(--bad)"}.get(p.get("outcome"), "var(--mute)")
-            tip = f'pass {p.get("n")}: {p.get("outcome")}, {fmt_s(p.get("seconds"))}, ${p.get("usd") or 0:.2f}'
+            tip = f'pass {p.get("n")}: {outcome_text(p)}, {fmt_s(p.get("seconds"))}, ${p.get("usd") or 0:.2f}'
             out.append(f'<rect x="{x0:.1f}" y="{y}" width="{w:.1f}" height="{h}" rx="3" fill="{color}"><title>{html.escape(tip)}</title></rect>')
     axis = f'<text x="{left}" y="{len(members) * (h + 6) + 12}" class="lbl">{html.escape(start or "")[11:16]}</text>' \
            f'<text x="{width - 10}" y="{len(members) * (h + 6) + 12}" text-anchor="end" class="lbl">{html.escape((run.get("ended") or "")[11:16])}</text>'
@@ -516,7 +520,7 @@ def render(run, data, chain_page=None):
             sid = p.get("session_id") or ""
             ref = link(path.as_uri(), sid[:8]) if path else e(sid[:8])
             resume = f"<div class='mute'><code>claude --resume {e(sid)}</code></div>" if sid else ""
-            body.append(f"<tr><td>{e(m['member'])}</td><td class='n'>{p.get('n')}</td><td>{e(p.get('outcome', ''))}</td>"
+            body.append(f"<tr><td>{e(m['member'])}</td><td class='n'>{p.get('n')}</td><td title='{e(p.get('cut') or '')}'>{e(outcome_text(p))}</td>"
                         f"<td class='n' data-v='{p.get('seconds') or 0}'>{fmt_s(p.get('seconds'))}</td>"
                         f"<td class='n' data-v='{p.get('usd') or 0}'>${p.get('usd') or 0:.2f}</td><td class='hide-s n'>{(p.get('tokens') or 0):,}</td><td>{ref}{resume}</td></tr>")
     body.append("</tbody></table></div>")
