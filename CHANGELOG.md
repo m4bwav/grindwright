@@ -4,6 +4,10 @@ A pull request never writes here: it adds `changes/<branch>.md`, and the version
 
 ## Unreleased
 
+## 0.30.0 (2026-12-22)
+
+- `grind_loop.py` marks a pass whose background work was cut. `claude -p` drops subagents and workflows after 10 idle minutes, prints `Background tasks still running` on stderr and exits 0, so such a pass looked complete. It now carries `cut` with that line in the run file, the report says "background work cut", and `--log` names the variable that moves the cap. How a pass counts toward progress is unchanged. Reason: R-20261221-1.
+
 ## 0.29.2 (2026-12-21)
 
 - Run report: the session's last message lists the decisions nobody asked for, most important first. Because agents disclosed about half of theirs in a published study (https://openai.com/index/human-oversight-of-ai-research). `references/chaining.md`.
