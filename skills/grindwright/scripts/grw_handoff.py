@@ -42,8 +42,9 @@ def stale_hours(profile):
 
 
 def git(repo, *argv):
+    # no optional locks: a `status` that runs into the timeout would leave index.lock behind and block the next commit
     try:
-        done = subprocess.run(["git", "-C", str(repo), *argv], capture_output=True, text=True, encoding="utf-8", timeout=60)
+        done = subprocess.run(["git", "--no-optional-locks", "-C", str(repo), *argv], capture_output=True, text=True, encoding="utf-8", timeout=60)
     except (OSError, subprocess.TimeoutExpired):
         return None
     return done.stdout.strip() if done.returncode == 0 else None
