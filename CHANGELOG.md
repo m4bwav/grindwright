@@ -4,6 +4,10 @@ A pull request never writes here: it adds `changes/<branch>.md`, and the version
 
 ## Unreleased
 
+## 0.32.0 (2026-12-22)
+
+- `issue-tested --failed` can take the acceptance label off: set `"on_failure": "remove-label"` in `work.issues.acceptance.test`, and a failed acceptance test comments, removes the label so the issue goes back to triage, and drops the test item. The default, `comment`, keeps the old behaviour (comment only, label left on). Reason: owner decision 2026-12-18 on how a failed acceptance test should be handled.
+
 ## 0.31.1 (2026-12-22)
 
 - `pr-sync` asks GitHub again, up to 4 times 5 s apart, for any open PR whose mergeability reads unknown, and raises its conflict in that same sync. Before, an unknown PR waited for the next sync, and in a run whose only sync is `session start` that meant never: right after the base branch moves every PR reads unknown, so a night's run raised none of eleven real conflicts. Reason: owner report 2026-12-13.
