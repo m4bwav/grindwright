@@ -4,6 +4,11 @@ A pull request never writes here: it adds `changes/<branch>.md`, and the version
 
 ## Unreleased
 
+## 0.32.1 (2026-12-22)
+
+- `grind_decisions.py`, `grind_index.py` and `grind_report.py` say in `--help` what each of their seven commands does; a test keeps it that way for every script. Reason: an agent that reads the list had to open the source to pick a command.
+- `grw.py handoff` reads a repository without optional git locks. Reason: its git calls stop after 60 s, and a `git status` stopped on a busy disk leaves `index.lock` behind, which blocks the next commit.
+
 ## 0.32.0 (2026-12-22)
 
 - `issue-tested --failed` can take the acceptance label off: set `"on_failure": "remove-label"` in `work.issues.acceptance.test`, and a failed acceptance test comments, removes the label so the issue goes back to triage, and drops the test item. The default, `comment`, keeps the old behaviour (comment only, label left on). Reason: owner decision 2026-12-18 on how a failed acceptance test should be handled.
