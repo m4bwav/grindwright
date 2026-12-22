@@ -24,6 +24,7 @@ GRW = Path(__file__).with_name("grw.py")
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import grind_report  # noqa: E402
 LIMIT = re.compile(r"usage limit|rate limit|limit reached|hit your limit|overloaded|\b429\b", re.I)
+CUT = re.compile(r"^Background tasks still running.*", re.M)
 DEFAULT_COMMAND = ["claude", "-p", "--permission-mode", "auto", "--output-format", "json"]
 
 
@@ -36,6 +37,12 @@ def said_error(stdout):
     if isinstance(result, list):
         result = next((r for r in reversed(result) if isinstance(r, dict) and "is_error" in r), None)
     return isinstance(result, dict) and result.get("is_error") is True
+
+
+def background_cut(stderr):
+    """`claude -p` drops subagents and workflows at its idle cap, says so on stderr and still exits 0 (headless docs)."""
+    found = CUT.search(stderr or "")
+    return found.group(0).strip()[:300] if found else None
 
 
 MODE_ENV = "GRINDWRIGHT_NO_NEW_WORK"  # one-shot "no new work" for this run; grw.py reads it
@@ -249,6 +256,11 @@ def drive(args, sleep, clock):
             missing = 0
         same = fingerprint(args.state, args.session_id) == before
         record(args, began_at, clock() - began, "idle" if same else "worked", done.stdout)
+        cut = background_cut(done.stderr)
+        if cut:
+            args.passes[-1]["cut"] = cut
+            note(args, f"pass {sessions} lost background work at claude's idle cap: {cut}. Raise CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS, "
+                       "or have a session wait for its subagents before it ends its turn")
         idle = idle + 1 if same else 0
         if idle >= 2:
             if quiet_stop(verdict(args.state, args.session_id, env)):

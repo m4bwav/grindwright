@@ -131,6 +131,17 @@ with open({str(self.state / 'events.jsonl')!r}, 'a') as f:
         self.assertTrue(grind_loop.said_error('[{"type":"system"},{"type":"result","is_error":true}]'))
         self.assertFalse(grind_loop.said_error("not json"))
 
+    def test_a_pass_whose_background_work_was_cut_is_marked(self):
+        log = self.root / "run.log"
+        line = "Background tasks still running after 600s; terminating: agent research"
+        body = f"import sys;print('done');print('warning', {line!r}, file=sys.stderr);print({line!r}, file=sys.stderr)"
+        code, result = self.go(self.fake(body), "--log", str(log))
+        self.assertEqual((code, result["stopped"]), (2, "no-progress"))  # marked, not counted differently
+        self.assertEqual([p["cut"] for p in result["passes"]], [line, line])
+        self.assertIn("pass 1 lost background work", log.read_text(encoding="utf-8"))
+        _, result = self.go(self.fake(f"import sys;print({line!r});print('note:', {line!r}, file=sys.stderr)"))
+        self.assertFalse(any("cut" in p for p in result["passes"]))  # stdout, or the words inside another line, are no marker
+
     def test_lost_plugin_is_caught(self):
         _, result = self.go(self.fake("print('no such thing')"), "--require-text", "grindwright")
         self.assertEqual(result["stopped"], "plugin-missing")
