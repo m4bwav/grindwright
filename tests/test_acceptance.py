@@ -522,6 +522,16 @@ class AcceptanceTests(Acceptance):
         self.assertEqual(self.items_now()[1]["state"], "waiting-on-human")
         self.assertEqual(self.waiting()["acceptance_tests"]["new"], [])
 
+    def test_a_failure_takes_the_acceptance_label_off_when_the_profile_says_so(self):
+        self.set_acceptance(enabled=True, test={"how": HOW, "on_failure": "remove-label"})
+        self.waiting()
+        out = self.run_grw("issue-tested", "1", "--failed", "the map does not open", "--evidence", "step 2")[1]
+        self.assertEqual(out["outcome"], "failed")
+        self.assertEqual(self.fake.edits()[-1][-2:], ("--remove-label", "ready for acceptance"))
+        self.assertIn("took off the `ready for acceptance` label", self.fake.stdin[self.fake.calls.index(self.fake.comments_posted()[-1])])
+        self.assertFalse([c for c in self.fake.calls if c[:2] == ("issue", "close")])
+        self.assertEqual(self.items_now()[1]["state"], "dropped")
+
     def test_blocked_posts_nothing_and_comes_back_after_retry_hours(self):
         self.set_acceptance(enabled=True, test={"how": HOW, "retry_hours": 0})
         self.waiting()
