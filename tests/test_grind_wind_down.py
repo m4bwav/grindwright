@@ -59,8 +59,9 @@ class WindDown(unittest.TestCase):
     def test_the_times_stay_in_order_when_the_clocks_go_back(self):
         code = ("import sys; sys.path.insert(0, sys.argv[1]); import grind_loop; from datetime import datetime, timezone; "
                 "print(grind_loop.time_limit(1800, None, datetime(2027, 11, 7, 6, 45, tzinfo=timezone.utc).timestamp()))")
+        zone = "CST6CDT" if sys.platform == "win32" else "CST6CDT,M3.2.0,M11.1.0"  # Windows knows no rules; a bare name may have no zone file
         done = subprocess.run([sys.executable, "-c", code, str(Path(grind_loop.__file__).parent)], capture_output=True, text=True,
-                              env=dict(os.environ, TZ="CST6CDT"))
+                              env=dict(os.environ, TZ=zone))
         self.assertEqual(STAMP.findall(done.stdout), ["2027-11-07 01:15:00 -0600", "2027-11-07 01:45:00 -0500", "2027-11-07 01:12:00 -0600"], done.stderr)
 
     @unittest.skipUnless(sys.platform == "win32", "cmd.exe wrappers are a Windows matter")
