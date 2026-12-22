@@ -4,6 +4,10 @@ A pull request never writes here: it adds `changes/<branch>.md`, and the version
 
 ## Unreleased
 
+## 0.29.2 (2026-12-21)
+
+- Run report: the session's last message lists the decisions nobody asked for, most important first. Because agents disclosed about half of theirs in a published study (https://openai.com/index/human-oversight-of-ai-research). `references/chaining.md`.
+
 ## 0.29.1 (2026-12-21)
 
 - `chaining.md`: exit 0 from `claude -p` does not mean background work finished (the 10-minute cap, the stderr line to search for, the variable that moves it), what exit 1 from an unchecked auto mode action means, and where a usage-limit wait shows in `stream-json`. Reason: scheduled research refresh, R-20261221-1 and R-20261221-2.
