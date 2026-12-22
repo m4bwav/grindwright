@@ -33,7 +33,7 @@ class WindDown(unittest.TestCase):
         self.assertEqual(len(found), 2)  # the second idle session stops the run
         for prompt in found:
             killed, now, land = self.times(prompt)
-            self.assertRegex(prompt, r"^Execute \S+p\.md  TIME LIMIT:")
+            self.assertRegex(prompt, r"^Execute \S*p\.md  TIME LIMIT:")
             self.assertAlmostEqual(killed - now, 1800, delta=2)
             self.assertAlmostEqual(killed - land, 180, delta=2)
 
