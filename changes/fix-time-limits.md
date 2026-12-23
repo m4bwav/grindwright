@@ -1,5 +1,0 @@
-bump: patch
-
-- A time limit ends the whole command: `product-scan` (npm and the project's own commands) and the token meter end everything they started and go on. Reason: only the shell or `npm.cmd` was ended before; on Windows the call then waited until the program behind it was done, however long that took.
-- `product-scan` names under `problems` every command that gave no answer: npm without its registry, `npm view` for a package it cannot find, a command of the project that failed without a deprecation warning (not found, ended at its limit, or broken). Reason: npm reports its own failure as JSON too, and a scan without a network read as "nothing outdated, nothing vulnerable, nothing deprecated". The name of a command with "deprecat" in it no longer counts as a warning.
-- `product-scan` looks up the packages that a workspace uses, and asks each version once. Reason: in the folder of a workspace `npm ls` names the workspace itself and what it uses one level down, so deprecated packages there were never found. The project's own packages and those from git are left out: no registry knows them.

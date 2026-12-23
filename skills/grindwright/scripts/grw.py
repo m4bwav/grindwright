@@ -38,7 +38,7 @@ import grw_product
 from grw_work import Refused
 from run_limited import run_limited
 
-VERSION = "0.32.2"
+VERSION = "0.32.3"
 FORMAT = 1
 STATES = ("ready", "running", "waiting-on-human", "waiting-on-machine", "done", "dropped")
 COST_UNITS = {"S": 1, "M": 3, "L": 8}
