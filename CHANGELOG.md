@@ -1,5 +1,7 @@
 # Changelog: grindwright
 
+Related: [LEARNINGS.md](LEARNINGS.md).
+
 A pull request never writes here: it adds `changes/<branch>.md`, and the version workflow folds it in under the next version on merge ([changes/README.md](changes/README.md)).
 
 ## Unreleased
@@ -244,7 +246,7 @@ A pull request never writes here: it adds `changes/<branch>.md`, and the version
 
 - Animation tracks. The owner asked that grindwright notice when the start or end image an animation was made from has changed. `grw.py track record <name> --start A --end B --output F` stores each image's sha256 in `tracks.json`; `track check` lists animations whose images changed or vanished, and `--add` files one redo item per stale animation in the animation-kind lane (once). `discover` reports stale animations as a signal. Re-record after the redo.
 
-- `lint-text` refuses `raw.githubusercontent.com` image links, which 404 on a private repository (an Arvum PR shipped one past lint-text on 2026-11-10); use `github.com/O/R/blob/<sha>/PATH?raw=true` or run `pr-images --fix`.
+- `lint-text` refuses `raw.githubusercontent.com` image links, which 404 on a private repository (a private game's PR shipped one past lint-text on 2026-11-10); use `github.com/O/R/blob/<sha>/PATH?raw=true` or run `pr-images --fix`.
 
 ## 0.9.0 (2026-11-10)
 
@@ -261,7 +263,7 @@ A pull request never writes here: it adds `changes/<branch>.md`, and the version
 
 ## 0.8.0 (2026-11-09)
 
-- Master page, `scripts/grind_index.py build [--scan DIR] [--open]` (`~/.grindwright/index.html`): every grind session and run on the computer by project, with totals, sessions and hours per project, sessions per day, run report links and a copyable `claude --resume` per session. The owner asked for one page linking every earlier grind session and its project. Sessions come from Claude transcripts that ran `grw.py session start` (search commands, heredocs, temp sandboxes and grindwright's own clone are left out); projects from the grind profiles (own state, profile `repo`, crew member in `sessions/`). `grind_report.py build` registers each run and rebuilds the page. First build on the owner's machine: 91 sessions, 3 projects (Arvum Electrum, SpaceDeckBuilder2, the Lovecraft film), 7 s cold, cached after.
+- Master page, `scripts/grind_index.py build [--scan DIR] [--open]` (`~/.grindwright/index.html`): every grind session and run on the computer by project, with totals, sessions and hours per project, sessions per day, run report links and a copyable `claude --resume` per session. The owner asked for one page linking every earlier grind session and its project. Sessions come from Claude transcripts that ran `grw.py session start` (search commands, heredocs, temp sandboxes and grindwright's own clone are left out); projects from the grind profiles (own state, profile `repo`, crew member in `sessions/`). `grind_report.py build` registers each run and rebuilds the page. First build on the owner's machine: 91 sessions, 3 projects (two games and a film), 7 s cold, cached after.
 - Versions brought back in step: `grw.py` VERSION and SKILL.md metadata had fallen behind plugin.json.
 
 ## 0.7.9 (2026-11-08)

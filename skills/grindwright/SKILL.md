@@ -76,4 +76,5 @@ Others share the project: read [crew](references/crew.md) first. If `session che
 ## Maintenance
 
 Evergreen unit (`evergreen.json` here): if due or contradicted, say so, do the task, then refresh; leads in the
-everscout beat `indie-ai-games`. Lessons go to LEARNINGS.md as they happen.
+everscout beat `indie-ai-games`. Lessons go to LEARNINGS.md as they happen; RESEARCH.md, CHANGELOG.md and TESTS.md
+stand beside it at the repository root.

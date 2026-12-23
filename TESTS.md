@@ -1,5 +1,7 @@
 # Tests: grindwright
 
+Related: [RESEARCH.md](RESEARCH.md), [LEARNINGS.md](LEARNINGS.md).
+
 Cases are in `tests/evals/evals.json`; unit tests in the repository's `tests/`. A test passes on evidence, never on prose.
 
 ## Isolation
@@ -58,6 +60,7 @@ Runners set `ASKWRIGHT_HOME` to a throwaway folder on every command. Fixture pro
 - `claude plugin eval --allow-tools Bash Write Edit` still mounts the workspace read-only. case.yaml max_turns and timeout_seconds still read as defaults (10, 300); key not found.
 - A headless `claude -p` runner with open Bash was refused by the auto-mode classifier and removed. It would need a permission rule from the owner, plus a baseline arm.
 - Skill fixes after this run were not re-run.
+- led to: the entry "Fixes from the first write-capable trap run" under 0.1.0 in CHANGELOG.md
 
 ### T-20261103-3 · 2026-11-03 · evergreen-tester subagents, trap-small-call and trap-busywork, real writes in throwaway folders
 - small-call passes: the name was decided and flagged, the art style was asked with a real guess in the reply and on a page.
