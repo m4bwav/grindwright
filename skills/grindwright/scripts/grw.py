@@ -36,6 +36,7 @@ import grw_work
 import grw_status
 import grw_product
 from grw_work import Refused
+from run_limited import run_limited
 
 VERSION = "0.32.2"
 FORMAT = 1
@@ -51,6 +52,7 @@ ANSWER_QUIET_MINUTES = 15
 ANSWER_WAIT_MINUTES = 120  # profile answer_wait_minutes; 0 turns the wait off (owner: 2 hours)
 ANSWER_WAIT_MAX = 1440  # owner's ruling 2026-12-06: wait up to 24 hours, never longer
 ANSWER_CALL_SECONDS = 540  # one wait-answers call stays under the 10-minute cap on a foreground tool call
+METER_SECONDS = 10  # for the command the profile names as its token meter
 OUTWARD = ("post", "publish", "deploy", "store-page", "outreach", "install-hooks")
 PLACEHOLDER_GUESS = re.compile(r"no guess|placeholder|\btbd\b|\btodo\b|not sure|unknown|n/a", re.I)
 DEFAULT_PROFILE = {
@@ -157,7 +159,7 @@ class Store:
             cmd = read_json(self.profile_path, {}).get("meter")
             if cmd:
                 try:
-                    out = subprocess.run(cmd, shell=True, capture_output=True, text=True, timeout=10).stdout
+                    out = run_limited(cmd, METER_SECONDS, shell=True, capture_output=True, text=True).stdout
                     found = re.search(r"\d[\d,_]*", out or "")
                     self._mark = int(re.sub(r"[,_]", "", found.group())) if found else None
                 except (OSError, subprocess.SubprocessError, ValueError):

@@ -10,6 +10,8 @@ import re
 import subprocess
 from pathlib import Path
 
+from run_limited import run_limited
+
 TRACKS = ("tests", "deps", "deprecations", "features")
 EVERY_DAYS = {"deps": 7, "deprecations": 30, "tests": 14, "features": 30}
 SKIP_DIRS = {"node_modules", ".git", "dist", "build", ".next", "out", "coverage", "vendor", ".venv", "bin", "obj"}
@@ -30,10 +32,10 @@ FEATURE_PROMPTS = [
 
 
 def run_cmd(argv, cwd, timeout=180):
-    """Run a command; returns (code, stdout, stderr). Tests replace this."""
+    """Run a command; returns (code, stdout, stderr), 127 when it was not found or was ended at the limit. Tests replace this."""
     try:
-        done = subprocess.run(argv, cwd=str(cwd), capture_output=True, text=True, encoding="utf-8",
-                              errors="replace", timeout=timeout, shell=isinstance(argv, str))
+        done = run_limited(argv, timeout, cwd=str(cwd), capture_output=True, text=True, encoding="utf-8",
+                           errors="replace", shell=isinstance(argv, str))
     except (OSError, subprocess.SubprocessError) as exc:
         return 127, "", str(exc)
     return done.returncode, done.stdout, done.stderr
@@ -42,6 +44,21 @@ def run_cmd(argv, cwd, timeout=180):
 def npm():
     import os
     return "npm.cmd" if os.name == "nt" else "npm"
+
+
+def npm_json(folder, *args):
+    """(answer, why there is none) of an npm command. npm reports its own failure as JSON too: {"error": {"code", "summary"}}."""
+    code, out, err = run_cmd([npm(), *args, "--json"], folder)
+    if code and not out.strip():
+        return {}, "failed: " + err.strip()[:200]
+    try:
+        answer = json.loads(out or "{}")
+    except ValueError:
+        return {}, "gave no JSON"
+    error = answer.get("error")
+    if isinstance(error, dict) and "summary" in error and "dependencies" not in answer:  # ls lists what it has beside its error
+        return {}, "failed: " + str(answer.get("message") or error["summary"] or error.get("code"))[:200]
+    return answer, ""
 
 
 def walk(root, depth=4):
@@ -108,31 +125,23 @@ def scan_deps(repo, lanes):
     for folder in package_dirs(repo):
         where = rel(repo, folder)
         label = f" in {where}" if where else ""
-        code, out, err = run_cmd([npm(), "outdated", "--json"], folder)
-        if code not in (0, 1) and not out.strip():
-            problems.append(f"npm outdated failed{label}: {(err or out).strip()[:200]}")
-        else:
-            try:
-                rows = json.loads(out or "{}")
-            except ValueError:
-                rows, _ = {}, problems.append(f"npm outdated gave no JSON{label}")
-            for name, row in sorted(rows.items()):
-                if isinstance(row, list):
-                    row = row[0] if row else {}
-                current, latest = row.get("current") or row.get("wanted"), row.get("latest")
-                kind = bump(current, latest)
-                if kind == "none" or not latest:
-                    continue
-                value = {"major": 3, "minor": 2, "patch": 1}[kind]
-                found.append(finding("deps", f"npm:{where}:{name}@{latest}", f"Update {name} {current} to {latest}{label} ({kind})",
-                                     value, f"{kind} update; major ones need a changelog read and a test run", lane))
-        code, out, err = run_cmd([npm(), "audit", "--json"], folder)
-        try:
-            vulns = (json.loads(out or "{}").get("vulnerabilities") or {})
-        except ValueError:
-            vulns = {}
-            problems.append(f"npm audit gave no JSON{label}")
-        for name, row in sorted(vulns.items()):
+        rows, why = npm_json(folder, "outdated")
+        if why:
+            problems.append(f"npm outdated{label} {why}")
+        for name, row in sorted(rows.items()):
+            if isinstance(row, list):
+                row = row[0] if row else {}
+            current, latest = row.get("current") or row.get("wanted"), row.get("latest")
+            kind = bump(current, latest)
+            if kind == "none" or not latest:
+                continue
+            value = {"major": 3, "minor": 2, "patch": 1}[kind]
+            found.append(finding("deps", f"npm:{where}:{name}@{latest}", f"Update {name} {current} to {latest}{label} ({kind})",
+                                 value, f"{kind} update; major ones need a changelog read and a test run", lane))
+        audit, why = npm_json(folder, "audit")
+        if why:
+            problems.append(f"npm audit{label} {why}")
+        for name, row in sorted((audit.get("vulnerabilities") or {}).items()):
             sev = row.get("severity", "low")
             found.append(finding("deps", f"audit:{where}:{name}:{sev}", f"Fix {sev} vulnerability in {name}{label}",
                                  SEVERITY_VALUE.get(sev, 2), "npm audit; prefer a version bump over audit fix --force", lane))
@@ -141,35 +150,56 @@ def scan_deps(repo, lanes):
     return found, problems
 
 
+def packages_used(folder, listed):
+    """name -> version of the registry packages this folder uses, out of `npm ls`. In the folder of a workspace npm lists the workspace itself,
+    and what it uses one level down. The project's own packages and those from git are in no registry: there is nobody to ask about them."""
+    rows = listed.get("dependencies") or {}
+    try:
+        itself = rows.get(json.loads((Path(folder) / "package.json").read_text(encoding="utf-8")).get("name"))
+    except (OSError, ValueError, AttributeError):
+        itself = None
+    if itself and str(itself.get("resolved")).startswith("file:"):
+        rows = itself.get("dependencies") or {}
+    return {name: row["version"] for name, row in sorted(rows.items())
+            if row.get("version") and not str(row.get("resolved")).startswith(("file:", "git"))}
+
+
 def scan_deprecations(repo, lanes, profile, limit):
     lane = lanes.get("deprecations", "deprecations")
-    found, problems, checked = [], [], 0
+    found, problems, answers = [], [], {}
     for folder in package_dirs(repo):
         where = rel(repo, folder)
         label = f" in {where}" if where else ""
-        code, out, _ = run_cmd([npm(), "ls", "--depth=0", "--json"], folder)
-        try:
-            installed = json.loads(out or "{}").get("dependencies") or {}
-        except ValueError:
-            installed = {}
-        for name, row in sorted(installed.items()):
-            if checked >= limit:
-                problems.append(f"stopped after {limit} deprecated-package lookups; raise --limit")
-                break
-            version = row.get("version")
-            if not version:
-                continue
-            checked += 1
-            _, msg, _ = run_cmd([npm(), "view", f"{name}@{version}", "deprecated"], folder, timeout=60)
-            if msg.strip():
+        installed, why = npm_json(folder, "ls", "--depth=0")
+        if why:
+            problems.append(f"npm ls{label} {why}")
+        unknown = []
+        for name, version in packages_used(folder, installed).items():
+            if (name, version) not in answers:
+                if len(answers) >= limit:
+                    stopped = f"stopped after {limit} deprecated-package lookups; raise --limit"
+                    problems += [] if stopped in problems else [stopped]
+                    break
+                answers[name, version] = run_cmd([npm(), "view", f"{name}@{version}", "deprecated"], folder, timeout=60)
+            code, msg, _ = answers[name, version]
+            if code:
+                unknown.append(f"{name}@{version}")
+            elif msg.strip():
                 found.append(finding("deprecations", f"npm-deprecated:{where}:{name}@{version}",
                                      f"Replace deprecated {name}@{version}{label}", 3, msg.strip()[:200], lane))
+        if unknown:
+            more = f" and {len(unknown) - 5} more" if len(unknown) > 5 else ""
+            problems.append(f"npm view{label} gave no answer for {', '.join(unknown[:5])}{more}")
     for cmd in (profile.get("product") or {}).get("deprecation_cmds", []):
         code, out, err = run_cmd(cmd, repo, timeout=900)
+        # "find-deprecated" also stands in npm's header line and in "... is not recognized": the command's own words are no warning
+        own = [w.strip("\"'") for w in (cmd.split() if isinstance(cmd, str) else cmd) if re.search("deprecat", w, re.I)]
         seen = set()
         for raw in (out + "\n" + err).splitlines():
-            line = raw.strip()
-            if not re.search(r"deprecat", line, re.I):
+            line = said = raw.strip()
+            for word in own:
+                said = said.replace(word, "")
+            if not re.search(r"deprecat", said, re.I):
                 continue
             norm = re.sub(r"\d+|\s+", " ", re.sub(r"[A-Za-z]:?[\\/][^\s:]+", "<path>", line))[:120].strip()
             if norm in seen:
@@ -177,6 +207,8 @@ def scan_deprecations(repo, lanes, profile, limit):
             seen.add(norm)
             key = "warn:" + re.sub(r"[^a-z0-9]+", "-", norm.lower())[:80]
             found.append(finding("deprecations", key, f"Deprecation warning: {line[:90]}", 2, f"seen running {cmd}", lane))
+        if code and not seen:  # not found, ended at the limit, or it failed on something else: nothing says that nothing is deprecated
+            problems.append(f"{cmd} failed without a deprecation warning: " + (" ".join((err.strip() or out).split())[:200] or f"exit code {code}"))
     return found, problems
 
 
