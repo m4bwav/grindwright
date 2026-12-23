@@ -2,7 +2,7 @@
 
 # grindwright: "no new work" mode
 
-Run this on Claude Opus 5.5. Start in `D:/m4bwa/Claude/Projects/Ai`. Repo: `m4bwav/grindwright` (public, default branch main), clone at `D:/m4bwa/Claude/Projects/Ai/grindwright`.
+Run this on Claude Opus 5.5. Start in the folder that holds this clone. Repo: `m4bwav/grindwright` (public, default branch main), clone at the repository root.
 
 This file is untracked in the shared clone. Commit it with the feature branch, and when the feature is released mark it done at the top.
 
@@ -33,8 +33,8 @@ Nothing is built. An earlier attempt was stopped before it changed anything; its
 
 ## Steps
 
-1. Read the rules: `C:/Users/m4bwa/.claude/CLAUDE.md`, the repo's `AGENTS.md`, `skills/grindwright/SKILL.md`, its references (`loop.md`, `crew.md`, `work-sources.md`), `LEARNINGS.md`, `CHANGELOG.md`, and the scripts in `skills/grindwright/scripts` (`grw.py`, `grind_loop.py`, the crew runner, `grind_report.py`).
-2. Make a worktree: `git -C D:/m4bwa/Claude/Projects/Ai/grindwright fetch`, then `git worktree add ../grindwright-quiet -b feat/quiet-mode origin/main`. Work only there.
+1. Read the rules: `~/.claude/CLAUDE.md`, the repo's `AGENTS.md`, `skills/grindwright/SKILL.md`, its references (`loop.md`, `crew.md`, `work-sources.md`), `LEARNINGS.md`, `CHANGELOG.md`, and the scripts in `skills/grindwright/scripts` (`grw.py`, `grind_loop.py`, the crew runner, `grind_report.py`).
+2. Make a worktree: `git -C . fetch`, then `git worktree add ../grindwright-quiet -b feat/quiet-mode origin/main`. Work only there.
 3. Design the smallest honest change:
    - a stored mode in the project's grind state, plus a one-shot flag on the driver and the crew runner;
    - commands to turn it on, off and show it, named in the house style (decide the name and record the ruling);

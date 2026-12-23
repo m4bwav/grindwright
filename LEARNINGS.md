@@ -1,5 +1,7 @@
 # Learnings: grindwright
 
+Related: [RESEARCH.md](RESEARCH.md), [CHANGELOG.md](CHANGELOG.md), [TESTS.md](TESTS.md).
+
 ### L-013 · 2026-12-09 · `owed-with-no-asker`: a draft owing pictures waited because nothing asked again
 - Trigger: three PRs were opened as drafts owing pictures. A later session with a working capture route named them as owing screenshots, ran their unit tests, and ended with "nothing else is owed". One of the three changed nothing a person sees.
 - Hypothesis: three gaps lined up. The draft was a silent default, so nobody had decided the pictures were owed. `pr-sync` skipped a PR that already had a Screenshots section, so no item asked for them. And pictures items ranked as `other` and were deferred at the PR cap, where the project sat.
@@ -121,65 +123,74 @@
 - Scope: skill
 - Status: active · helpful 0 · harmful 0 · last_confirmed 2026-11-07
 
-## L-20261107-cap-person-key: review cap looked up by the PR's GitHub login, not the profile person
-- Observed: profile `people.<name>.review_cap: 8`, but items made by `pr-sync` carry the GitHub login, so `wait-human` refused at a default cap of 3. A later `wait-human ... --person <name>` refused at 8 with 3 real PRs open, because held drafts counted toward the cap.
+### L-016 · 2026-11-07 · `cap-person-key`: review cap looked up by the PR's GitHub login, not the profile person
+- Trigger: profile `people.<name>.review_cap: 8`, but items made by `pr-sync` carry the GitHub login, so `wait-human` refused at a default cap of 3. A later `wait-human ... --person <name>` refused at 8 with 3 real PRs open, because held drafts counted toward the cap.
+- Hypothesis: `pr-sync` files a person under the GitHub login, the cap looks people up by profile name, and a held draft counted as a waiting review.
 - Rule: map GitHub logins to profile people (an alias field), and count only real waiting reviews toward the cap. Until that is fixed, pass the profile name with `--person`, and use `done --oracle snapshot` for a reply on an existing PR.
 - Evidence: a crew art session, grw.py output "<login>'s review queue is at its cap of 3" and "<name>'s review queue is at its cap of 8".
 - Scope: skill
 - Status: active · helpful 0 · harmful 0 · last_confirmed 2026-11-07
 
-## L-20261110-shots-on-hold: a visible item held at the review cap takes its GIF on `hold`
-- Lesson: `wait-human` has no `--shots`; when the review cap refuses it, pass the PR GIF to `hold --shots` so the run report still shows it. This repo's CI is not a required check, so `gh pr merge` succeeds while checks are pending: watch the run (`gh pr checks N --watch`) before merging, or a red size budget lands on main.
-- Evidence: Arvum session 2026-11-10 (PR 54, PR 79 held at cap 3); grindwright PR 69 merged pending, budget red, fixed in PR 70.
+### L-017 · 2026-11-10 · `shots-on-hold`: a visible item held at the review cap takes its GIF on `hold`
+- Trigger: `wait-human` refused a visible item at the review cap, and it takes no `--shots`, so the item's GIF had no way into the run report. In the same session a PR of this repository was merged while its checks were still running, and a red size budget landed on main.
+- Hypothesis: only `done` and `hold` take pictures, and this repository's CI is not a required check, so nothing stops a merge that comes too early.
+- Rule: when the review cap refuses `wait-human`, pass the PR's GIF to `hold --shots`. Watch the run (`gh pr checks N --watch`) before `gh pr merge`.
+- Evidence: a session on a private game, 2026-11-10 (PR 54, PR 79 held at cap 3); grindwright PR 69 merged pending, budget red, fixed in PR 70.
 - Scope: skill
 - Status: active · helpful 0 · harmful 0 · last_confirmed 2026-11-10
 
-## L-20261111-log-shots: `log` refused visible work for missing screenshots it could not take
-- Observed: on an art lane, `grw.py log ... --provenance ...` refused "a visible change needs screenshots", `--shots` was an unrecognized argument, and every refused call had already added a `ready` item (two strays in the Arvum ledger, dropped).
+### L-018 · 2026-11-11 · `log-shots`: `log` refused visible work for missing screenshots it could not take
+- Trigger: on an art lane, `grw.py log ... --provenance ...` refused "a visible change needs screenshots", `--shots` was an unrecognized argument, and every refused call had already added a `ready` item (two strays in that game's ledger, dropped).
+- Hypothesis: the one-call command wrote its item before the gate looked at it, and had no way to pass the pictures the gate asks for.
 - Rule: gates in a one-call command run before it writes anything. Fixed in 0.11.1 (`log --shots/--no-shots`, gate first); test `test_log_of_visible_work_takes_shots_and_leaves_no_stray_item_when_refused`.
-- Evidence: Arvum session 2026-11-11 night, PR 102 logging.
+- Evidence: a session on a private game, 2026-11-11 (logging its PR 102).
 - Scope: skill
 - Status: active · helpful 0 · harmful 0 · last_confirmed 2026-11-11
 
-## L-20261111-ticket-for-existing-item: `ticket_first` refused an old item, and `ticket` cannot attach to it
-
-- Observed: `next --claim` refused ticket_first on g63fd4f (made before work.issues). `ticket ... --item g63fd4f` was an unrecognized argument, so the fix was a new ticketed item (gb79bfe, issue 104) plus `drop g63fd4f`, losing its checkpoint history.
+### L-019 · 2026-11-11 · `ticket-for-existing-item`: `ticket_first` refused an old item, and `ticket` cannot attach to it
+- Trigger: `next --claim` refused ticket_first on g63fd4f (made before work.issues). `ticket ... --item g63fd4f` was an unrecognized argument, so the fix was a new ticketed item (gb79bfe, issue 104) plus `drop g63fd4f`, losing its checkpoint history.
+- Hypothesis: `ticket` was written for new work only, so nothing links a ticket to an item that already exists.
 - Rule: until `ticket --item <id>` exists, file the ticket as a new item and drop the old one with `--why "replaced by <new>"`. Worth adding `--item`.
-- Evidence: Arvum session 2026-11-11 late night.
+- Evidence: a later session on the same game, 2026-11-11.
 - Scope: skill
 - Status: active · helpful 0 · harmful 0 · last_confirmed 2026-11-11
 
-## L-20261112-reject-names-item: `reject` does not close the ledger item it names
-- Observed: `reject "<finding>"` left an existing duplicate item open; closing it took `done <id> --oracle none --no-shots ... --provenance ...`. Also: PRs merged into a stacked base branch after that base merged are stranded off main.
+### L-020 · 2026-11-12 · `reject-names-item`: `reject` does not close the ledger item it names
+- Trigger: `reject "<finding>"` left an existing duplicate item open; closing it took `done <id> --oracle none --no-shots ... --provenance ...`. Also: PRs merged into a stacked base branch after that base merged are stranded off main.
+- Hypothesis: `reject` logs a finding; it does not know that a finding can be an item of the ledger.
 - Rule: close a duplicate with `done` (or `drop --why`) until `reject` takes an item id; `pr-sync` could flag PRs whose base branch already merged.
-- Evidence: Arvum art pilot 2026-11-12; PRs 34/35 into destruction-hook after #33 merged, recovered as PR 108.
+- Evidence: an art pilot on a private game, 2026-11-12; PRs 34/35 into destruction-hook after #33 merged, recovered as PR 108.
 - Scope: skill
 - Status: active · helpful 0 · harmful 0 · last_confirmed 2026-11-12
 
-## L-20261111-require-text: `grind_loop.py --require-text grindwright` stopped a healthy run
-- Observed: the run stopped as plugin-missing after 3 sessions; session replies need not contain the word.
+### L-021 · 2026-11-11 · `require-text`: `grind_loop.py --require-text grindwright` stopped a healthy run
+- Trigger: the run stopped as plugin-missing after 3 sessions; session replies need not contain the word.
+- Hypothesis: the check took the plugin's name in the reply as proof that the skill ran, but a healthy reply does not have to name it.
 - Rule: match on something the skill always prints (the start command path) or check the transcript for the Skill call. -> grind_loop.py
-- Evidence: Arvum run 2026-11-11.
+- Evidence: an unattended run on a private game, 2026-11-11.
 - Scope: skill
 - Status: active · helpful 0 · harmful 0 · last_confirmed 2026-11-11
 
-## L-20261111-deferred-big-item: driven sessions defer a big item forever
-- Observed: sessions skipped the top item as "needs a full session" until the run stopped no-progress; an `--owner-note` item broke the loop.
+### L-022 · 2026-11-11 · `deferred-big-item`: driven sessions defer a big item forever
+- Trigger: sessions skipped the top item as "needs a full session" until the run stopped no-progress; an `--owner-note` item broke the loop.
+- Hypothesis: each session measures the item against its own size, and none leaves a checkpoint the next one could start from.
 - Rule: `next` should not let a session skip the top item without a checkpoint. -> grw.py next / loop.md
-- Evidence: Arvum run 2026-11-11.
+- Evidence: an unattended run on a private game, 2026-11-11.
 - Scope: skill
 - Status: active · helpful 0 · harmful 0 · last_confirmed 2026-11-11
 
-## L-20261112-ticket-first-no-issues: `ticket_first` refuses where agents may open PRs but not issues
-- Observed: claim and `next --claim` refused on a project whose owner allows agent PRs but not agent issues.
+### L-023 · 2026-11-12 · `ticket-first-no-issues`: `ticket_first` refuses where agents may open PRs but not issues
+- Trigger: claim and `next --claim` refused on a project whose owner allows agent PRs but not agent issues.
+- Hypothesis: the gate assumes that whoever may open a pull request may also open an issue.
 - Rule: needs a profile opt-out; meanwhile hold without claiming.
-- Evidence: Arvum chain 2026-11-12.
+- Evidence: a chain on a private game, 2026-11-12.
 - Scope: skill
 - Status: active · helpful 0 · harmful 0 · last_confirmed 2026-11-12
 
-## L-20261111-lint-text-positional: `lint-text "<body>"` reads the body as a file path
-- Observed: `grw.py lint-text "<body>"` crashed with OSError on Windows (the argument is a file name).
+### L-024 · 2026-11-11 · `lint-text-positional`: `lint-text "<body>"` reads the body as a file path
+- Trigger: `grw.py lint-text "<body>"` crashed with OSError on Windows (the argument is a file name).
+- Hypothesis: the argument is a file name, but the command's name reads as if it took the text itself.
 - Rule: pipe the body on stdin (`lint-text < body.md`) or pass a file. Fix: detect a non-path argument and say so.
-- Evidence: Arvum session 2026-11-11.
+- Evidence: a session on a private game, 2026-11-11.
 - Scope: skill
 - Status: active · helpful 0 · harmful 0 · last_confirmed 2026-11-11

@@ -2,7 +2,7 @@
 
 Status: done, released as v0.15.0 (2026-11-16).
 
-Run this on Claude Opus 5.5. Start in `D:/m4bwa/Claude/Projects/Ai`. Repo: `m4bwav/grindwright` (public, default branch main), clone at `D:/m4bwa/Claude/Projects/Ai/grindwright`.
+Run this on Claude Opus 5.5. Start in the folder that holds this clone. Repo: `m4bwav/grindwright` (public, default branch main), clone at the repository root.
 
 This file is untracked in the shared clone. Commit it with the feature branch, and when the feature is released mark it done at the top.
 
@@ -27,8 +27,8 @@ Deliver:
 
 ## Steps
 
-1. Read `C:/Users/m4bwa/.claude/CLAUDE.md`, the repo `AGENTS.md`, `skills/grindwright/SKILL.md`, its references (`loop.md`, `crew.md`, `machines.md`, `work-sources.md`), `LEARNINGS.md`, `CHANGELOG.md`, and the scripts (`grw.py`, `grw_remote.py`, `grind_loop.py`, the crew runner, `grind_report.py`).
-2. `git -C D:/m4bwa/Claude/Projects/Ai/grindwright fetch`, then `git worktree add ../grindwright-handoff -b feat/stale-takeover-handoff origin/main`. Work only there. Leave the main clone's uncommitted `LEARNINGS.md` and the other worktrees alone.
+1. Read `~/.claude/CLAUDE.md`, the repo `AGENTS.md`, `skills/grindwright/SKILL.md`, its references (`loop.md`, `crew.md`, `machines.md`, `work-sources.md`), `LEARNINGS.md`, `CHANGELOG.md`, and the scripts (`grw.py`, `grw_remote.py`, `grind_loop.py`, the crew runner, `grind_report.py`).
+2. `git -C . fetch`, then `git worktree add ../grindwright-handoff -b feat/stale-takeover-handoff origin/main`. Work only there. Leave the main clone's uncommitted `LEARNINGS.md` and the other worktrees alone.
 3. Design the smallest change on top of leases, `paused_by` and `--take-over`. Record names and rulings in a reference (`references/handoff.md` or in `crew.md`), a few lines in SKILL.md (it is near its token budget: `python scripts/budget.py`).
 4. Tests: stale detection (fresh vs expired vs ambiguous), takeover continues from the branch and records provenance, refusal while the owner is live, handoff from inside a session and from a terminal, selector ranking of handed-off items for the addressee, remote-claim equivalents with the existing fakes. Whole suite stays green.
 5. Docs: CHANGELOG, README section, the reference, dated entry at the top of `ai-docs/HANDOFF.md`, a line in `ai-docs/log.md`. Minor version bump.

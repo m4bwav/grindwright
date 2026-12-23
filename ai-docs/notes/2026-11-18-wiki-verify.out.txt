@@ -259,7 +259,7 @@ $ grw.py doctor
   "everlast": false,
   "evergreen": true
  },
- "ask_py": "C:/Users/m4bwa/.claude/plugins/cache/mark-local/askwright/0.25.0/skills/askwright/scripts/ask.py",
+ "ask_py": "~/.claude/plugins/cache/mark-local/askwright/0.25.0/skills/askwright/scripts/ask.py",
  "hosts": {},
  "closed_lanes": {},
  "open_lanes": [

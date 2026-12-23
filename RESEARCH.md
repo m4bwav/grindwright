@@ -1,5 +1,7 @@
 # Research: grindwright
 
+Related: [CHANGELOG.md](CHANGELOG.md), [LEARNINGS.md](LEARNINGS.md), [TESTS.md](TESTS.md).
+
 ## Current understanding
 Full survey with sources: `ai-docs/research/2026-11-03-autonomous-indie-dev-survey.md` in the repository. Session evidence from two real games is kept private; its findings are in SKILL.md and `references/loop.md`. No game found shipped from truly unattended work (rechecked 2026-12-21); verification and human taste are the limits. Fresh sessions from an outer driver beat Stop hooks and `/loop` as the chain.
 
@@ -24,7 +26,11 @@ Full survey with sources: `ai-docs/research/2026-11-03-autonomous-indie-dev-surv
 - Review caps and batch sizes: agent-era studies show reviewers habituate (R-20261130-6) but give no numbers; the caps are guesses to tune. Human prior from inspection studies (Dooley 2017, ch. 17): 200 to 500 lines per review, about 125 to 200 lines an hour, two hours at most; pre-agent, so a starting point only.
 
 ## Search plan
-Subject: the beat `indie-ai-games` signals and its "Unattended indie dev" searches. Tooling: Claude Code headless, hooks and permissions docs; the `env-vars` page and the `errors` page section "Tune retry behavior" (long pages: fetch with an offset); `--bare` default change in the CHANGELOG. Practice: Beads releases, Gas Town, game studio templates; arXiv "agentic PRs" review AIDev. Testing: evergreen-test; the plugin-evals docs page; claude-code GitHub issues on `-p` exit codes.
+
+- Subject: the beat `indie-ai-games` signals and its "Unattended indie dev" searches.
+- Tooling: Claude Code headless, hooks and permissions docs; the `env-vars` page and the `errors` page section "Tune retry behavior" (long pages: fetch with an offset); `--bare` default change in the CHANGELOG.
+- Practice: Beads releases, Gas Town, game studio templates; arXiv "agentic PRs" review AIDev.
+- Testing: evergreen-test; the plugin-evals docs page; claude-code GitHub issues on `-p` exit codes.
 
 ### R-20261219-1 · 2026-12-19 · From Code to Playable Systems: CEGame-Bench for Long-Horizon Game Creation Agents
 - Summary: Benchmark across Defold, Godot, Roblox, Unity, Unreal: a successful build does not mean the game launches, can be finished and saves. For grindwright: done means launch, finish and reload-save checks, not a green build.
