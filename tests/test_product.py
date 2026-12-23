@@ -1,10 +1,15 @@
 """Tests for the product tracks: grw.py product-scan and product-due."""
 import json
+import os
+import subprocess
 import sys
+import time
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_grw import Base  # noqa: E402
+import grw  # noqa: E402
 import grw_product  # noqa: E402
 
 
@@ -77,3 +82,66 @@ class Product(Base):
         due = self.grw("product-due")
         self.assertNotIn("deps", due["due"])
         self.assertIn("tests", due["due"])
+
+    def test_npm_without_an_answer_is_a_problem(self):
+        """npm reports its own failure as JSON too (npm 11.16 without its registry, exit code 1); that read as "nothing found"."""
+        def fake(argv, cwd, timeout=180):
+            if argv[1] == "outdated":
+                return 1, json.dumps({"error": {"code": "ECONNREFUSED", "summary": "FetchError: request to http://127.0.0.1:9/react failed", "detail": ""}}), ""
+            if argv[1] == "audit":
+                return 1, json.dumps({"message": "request to http://127.0.0.1:9/-/npm/v1 failed", "error": {"summary": "", "detail": ""}}), ""
+            if argv[1] == "ls":  # this one is an answer: a package is missing, the rest is listed
+                return 1, json.dumps({"error": {"code": "ELSPROBLEMS", "summary": "missing: x@1"}, "problems": ["missing: x@1"],
+                                      "dependencies": {"request": {"version": "2.88.2"}, "react": {"version": "17.0.2"}, "x": {"missing": True}}}), ""
+            return 1, "", "npm error code ECONNREFUSED"
+        grw_product.run_cmd = fake
+        tracks = self.grw("product-scan")["tracks"]
+        self.assertEqual(tracks["deps"]["problems"], ["npm outdated failed: FetchError: request to http://127.0.0.1:9/react failed",
+                                                      "npm audit failed: request to http://127.0.0.1:9/-/npm/v1 failed"])
+        self.assertEqual(tracks["deprecations"]["problems"], ["npm view gave no answer for react@17.0.2, request@2.88.2"])
+
+    def test_a_command_that_gave_nothing_is_named(self):
+        """Not found, or ended at its time limit: that is a problem to report, not "no findings", and its error text is no warning."""
+        self.profile({"product": {"deprecation_cmds": ["npm run find-deprecated"]}})
+        grw_product.run_cmd = lambda argv, cwd, timeout=180: (127, "", f"Command '{argv}' timed out after {timeout} seconds")
+        tracks = self.grw("product-scan")["tracks"]
+        self.assertEqual(tracks["deprecations"]["new"], [])
+        self.assertIn("npm run find-deprecated: Command 'npm run find-deprecated' timed out after 900 seconds", tracks["deprecations"]["problems"])
+        for name, track in (("ls", "deprecations"), ("outdated", "deps"), ("audit", "deps")):
+            self.assertTrue([p for p in tracks[track]["problems"] if p.startswith(f"npm {name} failed")], (name, tracks[track]["problems"]))
+
+
+class TimeLimits(Base):
+    """At a time limit the program behind the shell, npm or a .cmd file ends too; on Windows the call used to wait for that program."""
+    def setUp(self):
+        super().setUp()
+        folder = Path(self.dir.name)
+        self.dots = folder / "dots"
+        (folder / "beat.py").write_text("import sys, time\nfor _ in range(200):\n    with open(sys.argv[1], 'a') as f: f.write('.')\n    time.sleep(0.1)\n", encoding="utf-8")
+        self.line = subprocess.list2cmdline([sys.executable, str(folder / "beat.py"), str(self.dots)])  # adds a dot ten times a second for 20 s
+
+    def ends_in_time(self, call):
+        t = time.time()
+        got = call()
+        self.assertLess(time.time() - t, 12)
+        size = self.dots.stat().st_size
+        time.sleep(0.6)
+        self.assertEqual(self.dots.stat().st_size, size, "the program goes on")
+        return got
+
+    def test_project_command(self):
+        code, out, err = self.ends_in_time(lambda: grw_product.run_cmd(self.line, self.dir.name, timeout=2))
+        self.assertEqual((code, out), (127, ""))
+        self.assertIn("timed out after 2 seconds", err)
+
+    def test_npm(self):
+        npm = Path(self.dir.name) / ("npm.cmd" if os.name == "nt" else "npm")
+        npm.write_text(f"@{self.line}\n" if os.name == "nt" else f"#!/bin/sh\n{self.line}\n", encoding="utf-8")
+        npm.chmod(0o755)
+        self.assertEqual(self.ends_in_time(lambda: grw_product.run_cmd([str(npm), "audit", "--json"], self.dir.name, timeout=2))[0], 127)
+
+    def test_token_meter(self):
+        self.profile({"meter": self.line})
+        with mock.patch.object(grw, "METER_SECONDS", 2, create=True):
+            self.ends_in_time(lambda: self.add("Fix the jump"))
+        self.assertNotIn("mark", (self.state / "events.jsonl").read_text(encoding="utf-8"))
