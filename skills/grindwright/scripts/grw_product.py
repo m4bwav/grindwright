@@ -150,9 +150,23 @@ def scan_deps(repo, lanes):
     return found, problems
 
 
+def packages_used(folder, listed):
+    """name -> version of the registry packages this folder uses, out of `npm ls`. In the folder of a workspace npm lists the workspace itself,
+    and what it uses one level down. The project's own packages and those from git are in no registry: there is nobody to ask about them."""
+    rows = listed.get("dependencies") or {}
+    try:
+        itself = rows.get(json.loads((Path(folder) / "package.json").read_text(encoding="utf-8")).get("name"))
+    except (OSError, ValueError, AttributeError):
+        itself = None
+    if itself and str(itself.get("resolved")).startswith("file:"):
+        rows = itself.get("dependencies") or {}
+    return {name: row["version"] for name, row in sorted(rows.items())
+            if row.get("version") and not str(row.get("resolved")).startswith(("file:", "git"))}
+
+
 def scan_deprecations(repo, lanes, profile, limit):
     lane = lanes.get("deprecations", "deprecations")
-    found, problems, checked = [], [], 0
+    found, problems, answers = [], [], {}
     for folder in package_dirs(repo):
         where = rel(repo, folder)
         label = f" in {where}" if where else ""
@@ -160,15 +174,14 @@ def scan_deprecations(repo, lanes, profile, limit):
         if why:
             problems.append(f"npm ls{label} {why}")
         unknown = []
-        for name, row in sorted((installed.get("dependencies") or {}).items()):
-            if checked >= limit:
-                problems.append(f"stopped after {limit} deprecated-package lookups; raise --limit")
-                break
-            version = row.get("version")
-            if not version:
-                continue
-            checked += 1
-            code, msg, _ = run_cmd([npm(), "view", f"{name}@{version}", "deprecated"], folder, timeout=60)
+        for name, version in packages_used(folder, installed).items():
+            if (name, version) not in answers:
+                if len(answers) >= limit:
+                    stopped = f"stopped after {limit} deprecated-package lookups; raise --limit"
+                    problems += [] if stopped in problems else [stopped]
+                    break
+                answers[name, version] = run_cmd([npm(), "view", f"{name}@{version}", "deprecated"], folder, timeout=60)
+            code, msg, _ = answers[name, version]
             if code:
                 unknown.append(f"{name}@{version}")
             elif msg.strip():
@@ -179,13 +192,14 @@ def scan_deprecations(repo, lanes, profile, limit):
             problems.append(f"npm view{label} gave no answer for {', '.join(unknown[:5])}{more}")
     for cmd in (profile.get("product") or {}).get("deprecation_cmds", []):
         code, out, err = run_cmd(cmd, repo, timeout=900)
-        if code == 127 and not out.strip():
-            problems.append(f"{cmd}: {err.strip()[:200]}")
-            continue
+        # "find-deprecated" also stands in npm's header line and in "... is not recognized": the command's own words are no warning
+        own = [w.strip("\"'") for w in (cmd.split() if isinstance(cmd, str) else cmd) if re.search("deprecat", w, re.I)]
         seen = set()
         for raw in (out + "\n" + err).splitlines():
-            line = raw.strip()
-            if not re.search(r"deprecat", line, re.I):
+            line = said = raw.strip()
+            for word in own:
+                said = said.replace(word, "")
+            if not re.search(r"deprecat", said, re.I):
                 continue
             norm = re.sub(r"\d+|\s+", " ", re.sub(r"[A-Za-z]:?[\\/][^\s:]+", "<path>", line))[:120].strip()
             if norm in seen:
@@ -193,6 +207,8 @@ def scan_deprecations(repo, lanes, profile, limit):
             seen.add(norm)
             key = "warn:" + re.sub(r"[^a-z0-9]+", "-", norm.lower())[:80]
             found.append(finding("deprecations", key, f"Deprecation warning: {line[:90]}", 2, f"seen running {cmd}", lane))
+        if code and not seen:  # not found, ended at the limit, or it failed on something else: nothing says that nothing is deprecated
+            problems.append(f"{cmd} failed without a deprecation warning: " + (" ".join((err.strip() or out).split())[:200] or f"exit code {code}"))
     return found, problems
 
 

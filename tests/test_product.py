@@ -86,6 +86,8 @@ class Product(Base):
     def test_npm_without_an_answer_is_a_problem(self):
         """npm reports its own failure as JSON too (npm 11.16 without its registry, exit code 1); that read as "nothing found"."""
         def fake(argv, cwd, timeout=180):
+            if isinstance(argv, str):
+                return 0, "", ""
             if argv[1] == "outdated":
                 return 1, json.dumps({"error": {"code": "ECONNREFUSED", "summary": "FetchError: request to http://127.0.0.1:9/react failed", "detail": ""}}), ""
             if argv[1] == "audit":
@@ -106,9 +108,52 @@ class Product(Base):
         grw_product.run_cmd = lambda argv, cwd, timeout=180: (127, "", f"Command '{argv}' timed out after {timeout} seconds")
         tracks = self.grw("product-scan")["tracks"]
         self.assertEqual(tracks["deprecations"]["new"], [])
-        self.assertIn("npm run find-deprecated: Command 'npm run find-deprecated' timed out after 900 seconds", tracks["deprecations"]["problems"])
+        self.assertIn("npm run find-deprecated failed without a deprecation warning: Command 'npm run find-deprecated' timed out after 900 seconds",
+                      tracks["deprecations"]["problems"])
         for name, track in (("ls", "deprecations"), ("outdated", "deps"), ("audit", "deps")):
             self.assertTrue([p for p in tracks[track]["problems"] if p.startswith(f"npm {name} failed")], (name, tracks[track]["problems"]))
+
+    def test_the_name_of_a_failed_command_is_no_warning_and_its_warnings_count(self):
+        """cmd.exe ends with 1, not 127, when a command does not exist, so the exit code alone never named it."""
+        self.profile({"product": {"deprecation_cmds": ["npm run find-deprecated"]}})
+        missing = "'no-such-linter' is not recognized as an internal or external command,\noperable program or batch file.\n"
+        warning = "(node:1) [DEP0005] DeprecationWarning: Buffer() is deprecated\n"
+        for code, out, err, warnings, problem in (
+                (1, "\n> x@1.0.0 find-deprecated\n> no-such-linter\n\n", missing, 0, "'no-such-linter' is not recognized"),
+                (1, "", missing.replace("no-such-linter", "find-deprecated"), 0, "'find-deprecated' is not recognized"),
+                (127, "", warning, 1, ""), (1, warning, "", 1, ""), (0, "> x@1.0.0 find-deprecated\n", "", 0, ""), (2, "", "", 0, "exit code 2")):
+            with self.subTest(code=code, out=out, err=err):
+                grw_product.run_cmd = lambda argv, cwd, timeout=180: (code, out, err) if isinstance(argv, str) else (0, "", "")
+                track = self.grw("product-scan", "--track", "deprecations")["tracks"]["deprecations"]
+                self.assertEqual((track["found"], len(track["problems"])), (warnings, 1 if problem else 0), track)
+                self.assertTrue(not problem or track["problems"][0].startswith("npm run find-deprecated failed without a deprecation warning: " + problem), track)
+
+    def test_a_workspace_is_asked_about_what_it_uses_not_about_itself(self):
+        """In the folder of a workspace npm ls names the workspace, and what it uses one level down (npm 11.16)."""
+        def row(name, version, resolved="", **uses):
+            return {name: {"version": version, "resolved": resolved or f"https://registry.npmjs.org/{name}/-/{name}-{version}.tgz", "dependencies": uses}}
+        inside = {**row("@x/a", "1.0.0", "file:../../packages/a"), **row("har-validator", "5.1.5"), **row("fork", "1.0.0", "git+ssh://git@github.com/x/fork.git#abc"),
+                  **row("request", "2.88.2")}
+        workspace = row("@x/b", "2.0.0", "file:../../packages/b", **inside)
+        folder = Path(self.dir.name) / "packages" / "b"
+        folder.mkdir(parents=True)
+        (folder / "package.json").write_text('{"name": "@x/b"}', encoding="utf-8")
+        asked = []
+
+        def fake(argv, cwd, timeout=180):
+            if argv[1] == "ls":
+                return 0, json.dumps({"dependencies": workspace if Path(cwd) == folder else {**workspace, **row("request", "2.88.2")}}), ""
+            if argv[1] == "view":
+                asked.append(argv[2])
+                return 0, "no longer supported\n", ""
+            return 0, "", ""
+        grw_product.run_cmd = fake
+        track = self.grw("product-scan", "--track", "deprecations")["tracks"]["deprecations"]
+        self.assertEqual((sorted(asked), track["problems"]), (["har-validator@5.1.5", "request@2.88.2"], []))
+        self.assertEqual(sorted(f["title"] for f in track["new"]), ["Replace deprecated har-validator@5.1.5 in packages/b", "Replace deprecated request@2.88.2",
+                                                                      "Replace deprecated request@2.88.2 in packages/b"])
+        track = self.grw("product-scan", "--track", "deprecations", "--limit", "1")["tracks"]["deprecations"]
+        self.assertEqual(track["problems"], ["stopped after 1 deprecated-package lookups; raise --limit"])
 
 
 class TimeLimits(Base):
