@@ -49,7 +49,7 @@
 - Scope: skill
 - Status: active · helpful 0 · harmful 0 · last_confirmed 2026-11-03
 
-### L-003 · 2026-11-06 · `eval-sets-reach-real-inbox`: eval question sets look like real work on the owner's dashboard
+### L-014 · 2026-11-06 · `eval-sets-reach-real-inbox`: eval question sets look like real work on the owner's dashboard
 - Trigger: the owner answered an eval game's sets and pressed its continue prompt, which started a real session that asked two more questions.
 - Hypothesis: `ask.py` registers every set in the shared inbox unless `ASKWRIGHT_HOME` says otherwise, and the runners did not set it.
 - Rule: fixed in 0.1.5, fixture profiles refuse to start without `ASKWRIGHT_HOME`. Eval sets outside a fixture still need it set by hand.
@@ -57,7 +57,7 @@
 - Scope: skill
 - Status: active · helpful 0 · harmful 0 · last_confirmed 2026-11-06
 
-### L-004 · 2026-11-06 · `owner-finished-means-more`: the owner's "finished" was bigger than the agent's draft in both games
+### L-015 · 2026-11-06 · `owner-finished-means-more`: the owner's "finished" was bigger than the agent's draft in both games
 - Trigger: on two games the draft road was one complete run, and both times the owner said it needs more.
 - Hypothesis: drafts come from the current build, so they miss what the owner still means to add. Two games from one owner is thin.
 - Rule: road drafts include what comes after a complete run.
