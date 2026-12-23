@@ -6,6 +6,10 @@ A pull request never writes here: it adds `changes/<branch>.md`, and the version
 
 ## Unreleased
 
+## 0.32.2 (2026-12-23)
+
+- `chaining.md`: the example of a run that defers its top item reads without a project's name. SKILL.md's Maintenance section says where the research, change and test records are. Reason: this repository names no real game.
+
 ## 0.32.1 (2026-12-22)
 
 - `grind_decisions.py`, `grind_index.py` and `grind_report.py` say in `--help` what each of their seven commands does; a test keeps it that way for every script. Reason: an agent that reads the list had to open the source to pick a command.
