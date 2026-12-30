@@ -921,6 +921,12 @@ def settle_closeouts(store, items):
 UPKEEP_KEYS = ("shots_of", "images_of", "conflict_of")  # work that only an open PR needs; review comments outlive it
 
 
+def dealt_with(items):
+    """The items that keep a second one from being raised for the same PR. One that ended because the PR closed is none:
+    the PR may be opened again and still need the work."""
+    return [i for i in items if not (i.get("settled") and i["state"] == "dropped")]
+
+
 def settle_upkeep(store, items):
     """Pictures, image links and conflicts of a PR that has merged or closed are nobody's work any more."""
     work_block = store.profile().get("work") or {}
@@ -936,7 +942,7 @@ def settle_upkeep(store, items):
         fate = pr_fate(store, repo, number)  # one more read, so an odd empty list never drops live work
         if fate == "open":
             continue
-        item.update({"state": "dropped", "drop_why": f"PR #{number} {'closed' if fate == 'closed' else 'merged'}"})
+        item.update({"state": "dropped", "settled": True, "drop_why": f"PR #{number} {'closed' if fate == 'closed' else 'merged'}"})
         touch(item)
         settled.append(item["id"])
     return settled
@@ -1542,7 +1548,7 @@ def pr_conflicts(store, items, config, work_block, repo, open_prs):
     conflict is not raised again until either side moves."""
     found = []
     open_items = {i["conflict_of"]: i for i in items if i.get("conflict_of") and i["state"] not in ("done", "dropped")}
-    handled = {i.get("conflict_key") for i in items if i.get("conflict_of")}
+    handled = {i.get("conflict_key") for i in dealt_with(items) if i.get("conflict_of")}
     settle_mergeability(store, repo, [pr["number"] for pr in open_prs], config)
     for pr in open_prs:
         number = pr["number"]
@@ -1697,7 +1703,7 @@ def cmd_pr_images(store, args):
 def pr_image_items(store, items, config, work_block, repo, open_prs, authors):
     """Agent PRs whose pictures no longer load become small ready items: grw.py pr-images N --fix."""
     found, cache = [], {}
-    handled = {i.get("images_key") for i in items if i.get("images_of")}
+    handled = {i.get("images_key") for i in dealt_with(items) if i.get("images_of")}
     for pr in open_prs:
         try:
             stale = pr_image_scan(repo, pr["number"], authors, cache, store, row=pr)
@@ -1721,7 +1727,7 @@ def pr_shot_items(store, items, config, work_block, repo, open_prs):
     plainly visible one is turned back into a draft; any other stays in review while an agent says what it shows. A
     draft still owing its pictures is asked for them too, once the session that opened it has let it go: otherwise
     nothing asks again and it waits for good."""
-    handled = {i.get("shots_of") for i in items if i.get("shots_of")}
+    handled = {i.get("shots_of") for i in dealt_with(items) if i.get("shots_of")}
     found = []
     for pr in open_prs:
         body = pr.get("body") or ""

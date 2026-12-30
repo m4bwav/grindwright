@@ -392,12 +392,17 @@ def review_cap(profile, person):
 
 
 def machine_lanes(profile):
-    """The profile's `machines` as {name: {key: [lanes]}}; one lane may stand there as plain text."""
+    """The profile's `machines` as {name: {key: [lanes]}}. One lane may stand there as plain text, and lanes given
+    without a key are the ones the computer takes. What is neither is left out; doctor names it."""
     machines = profile.get("machines")
     if not isinstance(machines, dict):
         return {}
-    return {name: {key: [value] if isinstance(value, str) else list(value) for key, value in (entry or {}).items()
-                   if key in ("lanes", "skip_lanes") and value is not None} for name, entry in machines.items()}
+    out = {}
+    for name, entry in machines.items():
+        entry = entry if isinstance(entry, dict) else {"lanes": entry}
+        out[name] = {key: [entry[key]] if isinstance(entry[key], str) else [str(lane) for lane in entry[key]]
+                     for key in ("lanes", "skip_lanes") if isinstance(entry.get(key), (str, list))}
+    return out
 
 
 def other_machine(profile, item):
@@ -1901,6 +1906,9 @@ def profile_conflicts(profile):
         if me.lower() not in {name.lower() for name in machines}:
             out.append(f"machines does not name this computer ({me}), so next offers it every lane: add machines.{me}, or set GRINDWRIGHT_MACHINE")
         for name, entry in machines.items():
+            raw = profile["machines"][name]
+            if not entry and raw not in (None, {}):
+                out.append(f'machines.{name} has no "lanes" or "skip_lanes" that is a list, so that computer gets every lane')
             strange = sorted({lane for lanes in entry.values() for lane in lanes} - set(profile.get("lanes") or {}))
             if strange:
                 out.append(f"machines.{name} names lanes the profile does not have: " + ", ".join(strange))

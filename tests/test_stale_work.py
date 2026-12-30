@@ -58,6 +58,15 @@ class Lanes(test_grw.Base):
     def test_a_lane_as_plain_text_and_a_list_of_computers(self):
         self.assertEqual(self.ranked(desk={"lanes": "code"})[0], {self.code})
         self.assertEqual(self.ranked(desk={"skip_lanes": "maint", "note": "art PC"})[0], {self.code})
+        for short in (["code"], "code"):  # lanes without a key are the ones it takes
+            self.assertEqual(self.ranked(desk=short)[0], {self.code}, short)
+        for odd in (5, True, {"lanes": 5}, {"lanes": {"code": 1}}):
+            self.assertEqual(self.ranked(desk=odd)[0], {self.card, self.code}, odd)
+            found = grw.profile_conflicts({"lanes": {"code": {}}, "machines": {"desk": odd}})
+            self.assertEqual(len(found), 1, odd)
+            self.assertIn("gets every lane", found[0])
+        for odd in ([None], [["code"]]):
+            self.assertIn("does not have", grw.profile_conflicts({"lanes": {"code": {}}, "machines": {"desk": odd}})[0])
         self.profile({"machines": ["desk"]})
         self.assertEqual(self.next_id(), self.card)
         self.assertIn("ignores it", grw.profile_conflicts({"machines": ["desk"]})[0])
@@ -220,6 +229,17 @@ class SettledByAMerge(test_crew.Base):
         self.assertEqual(sorted(out["settled"]), sorted([self.shots, self.images, self.conflict]))
         self.assertEqual(self.states(), ["dropped"] * 3 + ["ready"])
         self.assertEqual(grw.find_item(grw.Store(self.state).items(), self.shots)["drop_why"], "PR #5 merged")
+
+    def test_a_pr_that_is_opened_again_gets_its_upkeep_back_once(self):
+        self.merge(merged_at=None)
+        self.run_grw("pr-sync")
+        self.fake.prs = [pr(5)]
+        self.fake.detail[5] = {"mergeable": False, "mergeable_state": "dirty", "html_url": "u5",
+                               "head": {"sha": "h", "ref": "branch-5"}, "base": {"sha": "b", "ref": "main"}}
+        for _ in range(2):
+            self.run_grw("pr-sync", "--full")
+            live = [i for i in grw.Store(self.state).items() if i["state"] == "ready"]
+            self.assertEqual([len([i for i in live if i.get(k) == 5]) for k in ("shots_of", "conflict_of")], [1, 1])
 
     def test_next_looks_again_before_it_offers_such_work(self):
         self.fake.prs = [pr(5)]
