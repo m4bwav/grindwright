@@ -6,6 +6,10 @@ A pull request never writes here: it adds `changes/<branch>.md`, and the version
 
 ## Unreleased
 
+## 0.32.4 (2026-12-30)
+
+- references/engine-verify.md: the second Play in one Unity editor can start with the values of the first, so a reading that counts comes from a freshly started editor. Reason: since Unity 6.6 static fields live on by default, and serialized fields of ScriptableObject assets always did (measured in unity-agent, references/play-state.md).
+
 ## 0.32.3 (2026-12-23)
 
 - A time limit ends the whole command: `product-scan` (npm and the project's own commands) and the token meter end everything they started and go on. Reason: only the shell or `npm.cmd` was ended before; on Windows the call then waited until the program behind it was done, however long that took.
