@@ -15,6 +15,8 @@ In Claude Code:
     /plugin marketplace add m4bwav/grindwright
     /plugin install grindwright@grindwright
 
+Google Antigravity: `agy plugin install https://github.com/m4bwav/grindwright`.
+
 Then say "grind on my game" in the game's folder. Details are in the [wiki](https://github.com/m4bwav/grindwright/wiki).
 
 ## What's inside
