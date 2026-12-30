@@ -247,6 +247,16 @@ class SettledByAMerge(test_crew.Base):
         self.run_grw("pr-sync")
         self.assertEqual(self.states(), ["running", "dropped", "dropped", "ready"])
 
+    def test_one_look_serves_two_minutes_also_without_a_slot_cap(self):
+        path = self.state / "profile.json"
+        profile = json.loads(path.read_text(encoding="utf-8"))
+        del profile["work"]["prs"]["cap"]  # nothing else reads the list then
+        path.write_text(json.dumps(profile), encoding="utf-8")
+        self.fake.prs = [pr(5)]
+        for _ in range(3):
+            self.run_grw("next", "--no-probe")
+        self.assertEqual(self.lists, 1)
+
     def test_the_end_of_a_session_looks_whenever_the_last_list_was_read(self):
         self.run_grw("session", "start", "--no-probe")
         self.fake.prs = [pr(5)]
@@ -331,6 +341,13 @@ class CloseOut(test_sync_fixes.FullSync):
         self.fake.pulls[12] = {"merged_at": "2026-01-03T00:00:00Z"}
         self.assertEqual(self.run_grw("sync")[1]["issues"]["closeout"], [self.item])
         self.assertEqual(self.row()["merged_pr"], "12")
+
+    def test_issue_pr_after_the_look_clears_the_mark(self):
+        self.offered()
+        self.run_grw("claim", self.item)
+        code, out = self.run_grw("issue-pr", self.item, "--no-shots", "no visible change", "--branch", "b2", "--title", "Second half", "--why", "g",
+                                 "--why-not", "r", "--evidence", "t", "--verify", "Load the old save: the map opens")
+        self.assertEqual((code, self.row()["state"], self.row().get("closeout")), (0, "waiting-on-human", None), out)
 
     def test_a_passing_mention_waits_and_keeps_the_merged_pr(self):
         self.offered()
