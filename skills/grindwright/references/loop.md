@@ -191,7 +191,7 @@ A grind is only as good as the plugins it drives, so every session leaves them b
 - **The project**: its own docs, skills or HANDOFF.
 - **Bigger plugin work** (a missing feature, a broken script): `grw.py add` an item in a `meta` lane, so it competes for time under the meta share cap instead of being forgotten.
 
-`grw.py session end` refuses after a session that made something until it gets `--lesson "<plugin or project>: <lesson> -> <where it went>"` (repeatable) or `--no-lessons "<why>"`. Then evergreen-wrapup (chainwright runs it as every chained session's last step) harvests the transcript for anything missed and sends it to the same homes. The lessons are kept in the session_end event for the run report.
+A refused `session end` lists everything that keeps the session open under `blockers`, by kind with a count, so work through that list before the next try. It also refuses after a session that made something until it gets `--lesson "<plugin or project>: <lesson> -> <where it went>"` (repeatable) or `--no-lessons "<why>"`. Then evergreen-wrapup (chainwright runs it as every chained session's last step) harvests the transcript for anything missed and sends it to the same homes. The lessons are kept in the session_end event for the run report.
 
 ## Learn from merged PRs
 

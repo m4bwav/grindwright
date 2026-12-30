@@ -1,0 +1,9 @@
+bump: minor
+
+- A profile can split the lanes between computers: `machines.<name>.lanes` or `skip_lanes` (a bare list of lanes counts as `lanes`). `next` defers what is another computer's, and `doctor` names a computer or a lane that does not exist. Reason: issue 143, the computer without the art lane was offered the art items first, every time.
+- `skip` refuses a ledger item and a key that no scanned line has. Reason: issue 143, it answered ok and changed nothing.
+- With PR slots on, `wait-human` takes what `next` offers: it refuses at the review cap only when no PR slot is free either, and never for a PR that is already open. Reason: issue 144, `next` counted open PRs and `wait-human` ledger items, so a drafted item was offered and refused in a circle, and only `--force` ended the session.
+- A refused `session end` (and `session check`) lists everything that keeps the session open under `blockers`, by kind. Reason: issue 152, each refusal named one item, and it took 15 calls to see them all.
+- A close-out goes back to waiting when an open PR names the issue by now, and picture, image-link and conflict items are dropped once their PR has merged or closed, and raised anew when it is opened again. `next` and `session end` look again before they offer one, at most every two minutes for `next`. Reason: issue 152, such items stayed selectable until someone cleared them by hand.
+- An agent's own comment is no owner review any more when it was posted through the owner's account: `pr-sync` and `issue-sync` know the lines grindwright, askwright and agents open with. An askwright answers comment still counts until its "answers applied" note follows. Reason: issue 152, eight review items in one night came from the agent's own posts.
+- `issue-pr` on an item that came back for close-out clears that mark, so the merge of the new PR offers a new look. Reason: found on the way, the second merge was never noticed.

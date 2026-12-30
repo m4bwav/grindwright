@@ -391,6 +391,34 @@ def review_cap(profile, person):
     return (profile.get("people") or {}).get(name, {}).get("review_cap", 3) if name else 3
 
 
+def machine_lanes(profile):
+    """The profile's `machines` as {name: {key: [lanes]}}. One lane may stand there as plain text, and lanes given
+    without a key are the ones the computer takes. What is neither is left out; doctor names it."""
+    machines = profile.get("machines")
+    if not isinstance(machines, dict):
+        return {}
+    out = {}
+    for name, entry in machines.items():
+        entry = entry if isinstance(entry, dict) else {"lanes": entry}
+        out[name] = {key: [entry[key]] if isinstance(entry[key], str) else [str(lane) for lane in entry[key]]
+                     for key in ("lanes", "skip_lanes") if isinstance(entry.get(key), (str, list))}
+    return out
+
+
+def other_machine(profile, item):
+    """Why the item's lane is not this computer's, by `machines.<name>.lanes` or `skip_lanes` in the profile; None when it is.
+    What the owner said or answered here stays here: no other computer's ledger knows it."""
+    machines = machine_lanes(profile)
+    if not machines or item.get("owner_note") or item.get("answered") or not item.get("lane"):
+        return None
+    me = grw_remote.machine((profile.get("work") or {}).get("remote"))
+    mine = next((entry for name, entry in machines.items() if name.lower() == me.lower()), {})
+    lane, only = item["lane"], mine.get("lanes")
+    if lane in mine.get("skip_lanes", ()) or (only is not None and lane not in only):
+        return f"lane {lane} is another computer's: machines.{me} in profile.json"
+    return None
+
+
 def area_key(area):
     return re.sub(r"[/\\*]+$", "", str(area).replace("\\", "/")).lower()
 
@@ -491,6 +519,10 @@ def select(profile, road, items, events, session, hosts_alive=None, hosts_idle=(
             continue
         if gates is None and item.get("paused_by") and item["paused_by"] != sid and sid != SOLO:
             deferred.append({"id": item["id"], "title": item["title"], "why": [f"paused by {item['paused_by']}: its work is on that session's branch, so leave it to that session (claim --take-over moves it)"]})
+            continue
+        away = other_machine(profile, item) if item["state"] in ("ready", "drafted") else None
+        if away:
+            deferred.append({"id": item["id"], "title": item["title"], "why": [away]})
             continue
         if quiet and item["state"] in ("ready", "drafted") and not grw_work.owner_driven(item):
             deferred.append({"id": item["id"], "title": item["title"], "held": "new-work-off",
@@ -1023,8 +1055,37 @@ def cmd_next(store, args):
     return answer
 
 
-def next_answer(store, args):
+SETTLED_KEYS = grw_work.UPKEEP_KEYS + ("closeout",)
+
+
+def settled_ranking(store, args, depth=None, anyway=False):
+    """The ranking, after a look at the open PRs when one of the first `depth` entries is work that a merge or a new PR
+    may have settled since the last sync. One list call, at most every two minutes unless `anyway`; without GitHub the
+    ledger's word stands."""
     result = ranking(store, args)
+    items = store.items()
+    offered = {r["id"] for r in result["ranked"][:depth]}
+    if not any(i["id"] in offered and any(i.get(k) for k in SETTLED_KEYS) for i in items):
+        return result
+    if not anyway and grw_work.pulls_read_lately(store):
+        return result
+    try:
+        changed = grw_work.settle_closeouts(store, items) + grw_work.settle_upkeep(store, items)
+        block = store.profile().get("work") or {}
+        prs = block.get("prs") or {}
+        repo = prs.get("repo") or (block.get("issues") or {}).get("repo")
+        if repo:
+            grw_work.open_pr_count(store, repo, prs.get("authors"), fresh=True)
+    except (Refused, KeyError, TypeError, ValueError):
+        return result
+    if not changed:
+        return result
+    store.save_items(items)
+    return ranking(store, args)
+
+
+def next_answer(store, args):
+    result = settled_ranking(store, args, 1)
     if result["ranked"]:
         top = result["ranked"][0]
         answer = {"next": top, "alternatives": result["ranked"][1:4], "deferred": len(result["deferred"]),
@@ -1377,7 +1438,9 @@ def cmd_wait_human(store, args):
     cap = review_cap(profile, person)
     already = item.get("set") and item["state"] == "waiting-on-human"
     if not already and open_for_person(items, person) >= cap:
-        failures.append(f"{person}'s review queue is at its cap of {cap}: do different work")
+        slots = open_pr_slots(profile, store)  # with slots, next counts open PRs instead: what it offers must pass here
+        if slots is None or (slots["free"] <= 0 and not args.pr):  # an open PR is in the count already
+            failures.append(f"{person}'s review queue is at its cap of {cap}: do different work")
     minimum = lane_of(profile, item).get("batch_min", {})
     minimum = minimum.get(person, 0) if isinstance(minimum, dict) else minimum
     if args.set:
@@ -1835,6 +1898,20 @@ def profile_conflicts(profile):
         out.append("order names unknown categories (" + ", ".join(map(str, unknown)) + "): use " + ", ".join(ORDER))
     if "owner-note" in (profile.get("order") or ())[1:]:
         out.append("order lists owner-note after other work: the owner's own request always ranks first, so that place is ignored")
+    machines = machine_lanes(profile)
+    if profile.get("machines") and not machines:
+        out.append('machines is not {"<computer>": {"lanes": [...]}}, so next ignores it')
+    if machines:
+        me = grw_remote.machine((profile.get("work") or {}).get("remote"))
+        if me.lower() not in {name.lower() for name in machines}:
+            out.append(f"machines does not name this computer ({me}), so next offers it every lane: add machines.{me}, or set GRINDWRIGHT_MACHINE")
+        for name, entry in machines.items():
+            raw = profile["machines"][name]
+            if not entry and raw not in (None, {}):
+                out.append(f'machines.{name} has no "lanes" or "skip_lanes" that is a list, so that computer gets every lane')
+            strange = sorted({lane for lanes in entry.values() for lane in lanes} - set(profile.get("lanes") or {}))
+            if strange:
+                out.append(f"machines.{name} names lanes the profile does not have: " + ", ".join(strange))
     guard = str(profile.get("guards", {}).get("stack_on_pending", "deny"))
     if not guard.startswith("allow"):
         for name, lane in profile.get("lanes", {}).items():
@@ -2048,19 +2125,26 @@ def cmd_session(store, args):
         store.event("paused", reason=args.reason, until=args.until)
         return session
     verdict = cut(stop_verdict(store, args))
+    started = session.get("started", "")
+    untriaged = pr_lessons_due(store.items(), started)
+    if untriaged:
+        verdict.setdefault("blockers", {})["merged-pr-without-lesson"] = group(untriaged)
     if args.action == "check":
         return verdict
-    if not verdict["may_stop"] and not args.force:
-        raise Refused(verdict["why"], **verdict)
-    started = session.get("started", "")
     made = [e for e in store.events() if e.get("ts", "") >= started and e["type"] in ("done", "asked", "detached", "resolved", "redo", "drafted")]
-    untriaged = pr_lessons_due(store.items(), started)
+    unsaid = made and not (args.lesson or args.no_lessons)
+    if unsaid:
+        verdict.setdefault("blockers", {})["lessons-not-said"] = group([])
+    if not verdict["may_stop"] and not args.force:
+        kinds = ", ".join(f"{kind} ({b['count']})" if b["count"] else kind for kind, b in verdict["blockers"].items())
+        raise Refused(verdict["why"] + ["everything that keeps this session open, by kind: " + kinds + "; see blockers"], **verdict)
     if untriaged and not args.force:
         raise Refused([f"merged PRs not yet triaged for lessons: {', '.join(untriaged)}. Per PR: `hw.py own OWNER/REPO "
                        "--pr N` (harvestwright) says already harvested, smooth, or worth a lesson; harvest a lesson "
                        "(leak test: no product specifics in public plugins), then `grw.py pr-lesson <id> --verdict "
-                       "smooth|already|lesson|kept-private`: references/loop.md#learn-from-merged-prs"], untriaged=untriaged)
-    if made and not (args.lesson or args.no_lessons):
+                       "smooth|already|lesson|kept-private`: references/loop.md#learn-from-merged-prs"] +
+                      (["then say what this session learned: --lesson or --no-lessons"] if unsaid else []), untriaged=untriaged)
+    if unsaid:
         raise Refused(["say what this session learned before ending: --lesson '<plugin or project>: <lesson> -> <where it went>' "
                        "(repeatable), or --no-lessons '<why nothing>'. Lessons about a plugin you used (pixelwright, artwright, "
                        "...) go to that plugin's LEARNINGS or a fix: references/loop.md#learn-from-the-work"])
@@ -2110,30 +2194,53 @@ def cmd_surveyed(store, args):
     return {"surveyed": args.milestone, "open_items": added, "left": unsurveyed(store)}
 
 
+def group(rows, top=TOP):
+    return {"count": len(rows), "items": rows[:top]}
+
+
+def stop_blockers(store, result, running):
+    """Everything between this session and its end, by kind, so one refusal shows it all. The kinds after the ranked
+    ones only count once nothing is selectable."""
+    kinds = {}
+    if running:
+        kinds["still-running"] = running
+    for r in result["ranked"]:
+        kind = r["action"] if r["action"] != "work" else "work" if r["category"] == "other" else r["category"]
+        kinds.setdefault(kind, []).append(f"{r['id']}: {r['title'][:80]}")
+    if not result["quiet"]:
+        blind = unsurveyed(store)
+        if blind:
+            kinds["milestone-not-surveyed"] = blind
+        if not result["discovered"] and store.profile().get("discover", []):
+            kinds["no-discovery-pass"] = ["grw.py discover, then " + ", ".join(store.profile()["discover"])]
+    return {kind: group(rows) for kind, rows in kinds.items()}
+
+
 def stop_verdict(store, args):
     """A session may stop on a usage limit, an empty budget, or nothing selectable after a discovery pass."""
     session, items = store.session(), store.items()
     if session.get("paused"):
         return {"may_stop": True, "why": [f"paused: {session['paused']}"]}
     running = [i["id"] for i in items if i["state"] == "running" and owner_of(i) == store.sid and not unfinished_blockers(i, items)]
+    result = settled_ranking(store, args, anyway=getattr(args, "action", None) == "end")
+    blockers = stop_blockers(store, result, running)
     if running:
-        return {"may_stop": False, "why": ["still running: " + ", ".join(running) + ": finish them (done, drafted, hold), hand them to a wait (wait-human, wait-machine), or give them back "
+        return {"may_stop": False, "blockers": blockers, "why": ["still running: " + ", ".join(running) + ": finish them (done, drafted, hold), hand them to a wait (wait-human, wait-machine), or give them back "
                                    "with session release. Game code rarely needs an open editor: batchmode compile and tests "
                                    "run headless on the worktree (references/engine-verify.md), so try that before calling it blocked. "
                                    "--force is for a real fault, not for open items"]}
-    result = ranking(store, args)
     if result["ranked"]:
         top = result["ranked"][0]
-        return {"may_stop": False, "why": [f"{top['id']} is selectable: {top['title']}"], "next": top}
+        return {"may_stop": False, "blockers": blockers, "why": [f"{top['id']} is selectable: {top['title']}"], "next": top}
     if session.get("budget") and any("budget" in " ".join(d["why"]) for d in result["deferred"]):
         return {"may_stop": True, "why": ["what is left costs more than the budget"], "deferred": result["deferred"]}
     if result["quiet"]:
         return {"may_stop": True, "stopped": "no-new-work", "why": [QUIET_STOP], "deferred": result["deferred"],
                 "waiting_on": waiting_report(store)}
     if not result["discovered"] and store.profile().get("discover", []):
-        return {"may_stop": False, "why": ["nothing selectable and no discovery pass this session: run discover, then " + ", ".join(store.profile().get("discover", []))]}
+        return {"may_stop": False, "blockers": blockers, "why": ["nothing selectable and no discovery pass this session: run discover, then " + ", ".join(store.profile().get("discover", []))]}
     if unsurveyed(store):
-        return {"may_stop": False, "why": ["road milestone(s) not surveyed this window: " + ", ".join(unsurveyed(store)) + ": add items with --road, record grw.py surveyed, or mark met"]}
+        return {"may_stop": False, "blockers": blockers, "why": ["road milestone(s) not surveyed this window: " + ", ".join(unsurveyed(store)) + ": add items with --road, record grw.py surveyed, or mark met"]}
     waits = waiting_report(store)
     why = ["nothing selectable after a discovery pass"]
     if waits:

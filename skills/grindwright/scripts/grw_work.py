@@ -18,6 +18,9 @@ import urllib.parse
 from pathlib import Path
 
 MARKER = "<!-- grindwright -->"
+# How agents begin what they post. They often post through the owner's account, so the author alone says nothing.
+# "### askwright:" is a question set or its "answers applied" note; "### askwright answers" is what the owner decided.
+AGENT_SIGNS = re.compile(r"\s*(?:\*From an agent\.?\*|\*\*I am an AI agent\b|### askwright:|<!-- grw)", re.I)
 TRUSTED = ("OWNER", "MEMBER", "COLLABORATOR")
 SKIP_LABELS = ("wontfix", "duplicate", "invalid")
 HUMAN_ONLY_LABELS = ("needs-human",)
@@ -103,6 +106,14 @@ def open_pulls(store, repo):
 
 def agent_login(store):
     return once(store, "login", lambda: json.loads(gh("api", "user"))["login"])
+
+
+def agent_wrote(store, who, body, logins=()):
+    """An agent's own comment is not direction. The marker is enough; an opening line counts only under the agent's own
+    login, since another person's agent may be reviewing."""
+    if MARKER in (body or ""):
+        return True
+    return bool(AGENT_SIGNS.match(body or "")) and (who in logins or who == agent_login(store))
 
 
 def pull_detail(store, repo, number):
@@ -739,6 +750,9 @@ def issue_sync(store, items):
     rows = [r for r in gh_pages(f"repos/{repo}/issues?state=open&per_page=100") if "pull_request" not in r]
     live = {r["number"]: r for r in rows}
     known = {i["issue"]: i for i in items if i.get("issue")}
+    waiting_again = settle_closeouts(store, items)
+    if waiting_again:
+        report["pr_still_open"] = waiting_again
     skip = {s.lower() for s in config.get("skip_labels", SKIP_LABELS)}
     human_only = {s.lower() for s in config.get("human_only_labels", HUMAN_ONLY_LABELS)}
     gate = acceptance(config)
@@ -859,7 +873,8 @@ def issue_sync(store, items):
                 continue
         if item.get("replied") and row.get("updated_at", "") > item.get("issue_seen", ""):
             comments = gh_json(f"repos/{repo}/issues/{number}/comments?per_page=100")
-            fresh = [c for c in comments if c.get("created_at", "") > item["issue_seen"] and MARKER not in c.get("body", "")]
+            fresh = [c for c in comments if c.get("created_at", "") > item["issue_seen"]
+                     and not agent_wrote(store, (c.get("user") or {}).get("login"), c.get("body"))]
             item["issue_seen"] = row["updated_at"]
             if fresh and not item.get("greenlight"):
                 item.update({"state": "ready", "triaged": False, "replied": False})
@@ -880,6 +895,57 @@ def names_open(open_prs, number):
     """An open PR still names the issue (#N in its title or body): the work on it is not over."""
     ref = re.compile(rf"#{number}\b")
     return any(ref.search((p.get("title") or "") + " " + (p.get("body") or "")) for p in open_prs)
+
+
+def settle_closeouts(store, items):
+    """A close-out whose issue an open PR names again goes back to waiting: that PR was opened after the look was offered."""
+    repo = ((store.profile().get("work") or {}).get("issues") or {}).get("repo")
+    ready = [i for i in items if i.get("closeout") and i["state"] == "ready" and i.get("issue") and i.get("issue_repo", repo) == repo]
+    moved = []
+    for item in ready if repo else ():
+        naming = [p for p in open_pulls(store, repo) if names_open([p], item["issue"])]
+        if not naming:
+            continue
+        own = [p for p in naming if claims_issue(p, item["issue"])]
+        pr = (own or naming)[0]
+        item.update({"state": "waiting-on-human", "closeout": False, "waits_for": f"PR #{pr['number']}, which is open and names the issue"})
+        if own:  # a passing mention keeps the merged PR on the item: once it closes, the close-out is offered again
+            item.update({"pr": str(pr["number"]), "pr_repo": repo})
+            if pr.get("html_url"):
+                item["pr_url"] = pr["html_url"]
+        touch(item)
+        moved.append(item["id"])
+    return moved
+
+
+UPKEEP_KEYS = ("shots_of", "images_of", "conflict_of")  # work that only an open PR needs; review comments outlive it
+
+
+def dealt_with(items):
+    """The items that keep a second one from being raised for the same PR. One that ended because the PR closed is none:
+    the PR may be opened again and still need the work."""
+    return [i for i in items if not (i.get("settled") and i["state"] == "dropped")]
+
+
+def settle_upkeep(store, items):
+    """Pictures, image links and conflicts of a PR that has merged or closed are nobody's work any more."""
+    work_block = store.profile().get("work") or {}
+    home = (work_block.get("prs") or {}).get("repo") or (work_block.get("issues") or {}).get("repo")
+    settled = []
+    for item in items:
+        number = next((item[k] for k in UPKEEP_KEYS if item.get(k)), None)
+        repo = item.get("pr_repo") or home
+        if number is None or not home or item["state"] != "ready":
+            continue
+        if any(str(p["number"]) == str(number) for p in open_pulls(store, repo)):
+            continue
+        fate = pr_fate(store, repo, number)  # one more read, so an odd empty list never drops live work
+        if fate == "open":
+            continue
+        item.update({"state": "dropped", "settled": True, "drop_why": f"PR #{number} {'closed' if fate == 'closed' else 'merged'}"})
+        touch(item)
+        settled.append(item["id"])
+    return settled
 
 
 def pr_fate(store, repo, number):
@@ -1281,6 +1347,22 @@ def pr_comments(repo, number, store=None):
     return sorted(rows, key=lambda r: r["at"])
 
 
+def answers_title(body, start="### askwright answers"):
+    """The title on the first line of an askwright answers comment, or None for any other comment."""
+    line = (body or "").lstrip().split("\n", 1)[0].strip()
+    return line[len(start):].lstrip(": ") if line.startswith(start) else None
+
+
+def applied_answers(rows):
+    """{title: when} of the answers an agent already acted on, by askwright's "answers applied" comment."""
+    found = {}
+    for c in rows:
+        title = answers_title(c["body"], "### askwright: answers applied")
+        if title is not None:
+            found[title] = max(c["at"], found.get(title, ""))
+    return found
+
+
 def pr_sync(store, items, full=False):
     """Owner comments on the agent's open PRs become ready items: address them on the PR branch, or in a new PR if it closed."""
     work_block = store.profile().get("work", {})
@@ -1298,6 +1380,9 @@ def pr_sync(store, items, full=False):
     # A PR that has not moved since the last sync is not read again (references/work-sources.md, "What a sync reads").
     watch = {} if full else pr_watch(store)
     old = watch.get(repo) or {}
+    settled = settle_upkeep(store, items)
+    if settled:
+        report["settled"] = settled
     talk = [p for p in open_prs if pr_moved(p, old.get(str(p["number"])))]
     keys = {p["number"]: merge_key(store, repo, p) for p in open_prs}
     merge = [p for p in open_prs if not keys[p["number"]] or (old.get(str(p["number"])) or {}).get("merge") != keys[p["number"]]]
@@ -1319,8 +1404,10 @@ def pr_sync(store, items, full=False):
     report["development"] = development_links(repo, open_prs, new)
     for pr in talk:
         number = pr["number"]
-        fresh = [c for c in pr_comments(repo, number, store)
-                 if c["id"] not in seen and c["assoc"] in trust and MARKER not in c["body"]]
+        rows = [c for c in pr_comments(repo, number, store) if c["assoc"] in trust]
+        applied = applied_answers(rows)
+        fresh = [c for c in rows if c["id"] not in seen and not agent_wrote(store, c["who"], c["body"], authors)
+                 and not (answers_title(c["body"]) in applied and c["at"] <= applied[answers_title(c["body"])])]
         new[str(number)].update({"updated": pr.get("updated_at"), "read": read_at})
         if not fresh:
             continue
@@ -1418,6 +1505,17 @@ def open_pr_count(store, repo, named=None, fresh=False):
     return count
 
 
+def pulls_read_lately(store):
+    """The open PRs were listed by an earlier command in the last two minutes, so what it settled still stands."""
+    if any(key[0] == "open_pulls" for key in store.__dict__.get("_memo", {})):
+        return False  # this command holds the list already: a look costs nothing
+    try:
+        at = json.loads((Path(store.root) / SLOTS_FILE).read_text(encoding="utf-8")).get("at", 0)
+        return 0 <= time.time() - at < SLOTS_SECONDS
+    except (OSError, ValueError, AttributeError, TypeError):
+        return False
+
+
 def forget_pr_count(store):
     try:
         (Path(store.root) / SLOTS_FILE).unlink()
@@ -1450,7 +1548,7 @@ def pr_conflicts(store, items, config, work_block, repo, open_prs):
     conflict is not raised again until either side moves."""
     found = []
     open_items = {i["conflict_of"]: i for i in items if i.get("conflict_of") and i["state"] not in ("done", "dropped")}
-    handled = {i.get("conflict_key") for i in items if i.get("conflict_of")}
+    handled = {i.get("conflict_key") for i in dealt_with(items) if i.get("conflict_of")}
     settle_mergeability(store, repo, [pr["number"] for pr in open_prs], config)
     for pr in open_prs:
         number = pr["number"]
@@ -1605,7 +1703,7 @@ def cmd_pr_images(store, args):
 def pr_image_items(store, items, config, work_block, repo, open_prs, authors):
     """Agent PRs whose pictures no longer load become small ready items: grw.py pr-images N --fix."""
     found, cache = [], {}
-    handled = {i.get("images_key") for i in items if i.get("images_of")}
+    handled = {i.get("images_key") for i in dealt_with(items) if i.get("images_of")}
     for pr in open_prs:
         try:
             stale = pr_image_scan(repo, pr["number"], authors, cache, store, row=pr)
@@ -1629,7 +1727,7 @@ def pr_shot_items(store, items, config, work_block, repo, open_prs):
     plainly visible one is turned back into a draft; any other stays in review while an agent says what it shows. A
     draft still owing its pictures is asked for them too, once the session that opened it has let it go: otherwise
     nothing asks again and it waits for good."""
-    handled = {i.get("shots_of") for i in items if i.get("shots_of")}
+    handled = {i.get("shots_of") for i in dealt_with(items) if i.get("shots_of")}
     found = []
     for pr in open_prs:
         body = pr.get("body") or ""
@@ -2037,6 +2135,7 @@ def cmd_issue_pr(store, args):
         if where != "none":
             item["verify"] = dict({"steps": steps, "where": where, "at": stamp(), "pr": pr}, **({"comment": comment} if where != "pr" else {}))
         item.pop("lease_until", None)
+    item.pop("closeout", None)  # more work after a close-out look: the next merge offers a new look
     if args.person:
         item["person"] = args.person
     touch(item)
@@ -2300,7 +2399,24 @@ def cmd_todo_sync(store, args):
     return {"path": str(path), "changed": changed, "written": bool(changed and args.write), "lines_not_found": sorted(missing)}
 
 
+def scan_keys(store):
+    """The keys `scan` gives the open lines of the task list and the todo file."""
+    keys = set()
+    for source in ("tasks", "todo"):
+        path = ((store.profile().get("work") or {}).get(source) or {}).get("path")
+        path = path and store.repo_path() / path
+        if path and path.exists():
+            for row in parse_bullets(path.read_text(encoding="utf-8", errors="replace")):
+                keys.add(key_of(clean_line(row["text"]) if source == "todo" else row["text"]))
+    return keys
+
+
 def cmd_skip(store, args):
+    if any(i["id"] == args.key for i in store.items()):
+        raise Refused([f"{args.key} is a ledger item, not a scanned line: skip would change nothing. Not worth doing: drop {args.key} --why W. "
+                       "Another computer's lane: machines.<name>.lanes or skip_lanes in profile.json (references/machines.md)"])
+    if not args.key.startswith("product:") and args.key not in scan_keys(store):
+        raise Refused([f"no line of the task list or todo file has the key {args.key}: copy it from grw.py scan, or give product:<key> from product-scan"])
     store.event("skip", key=args.key, why=args.why)
     return {"skipped": args.key}
 

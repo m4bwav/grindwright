@@ -35,6 +35,16 @@ A claim lasts only while the work runs. It never outlives the work because nothi
 
 On an issue, the first claim also adds the `agent-working` label and posts one marked comment naming the machine, so people and other tools see it too.
 
+## Split the lanes
+
+When one computer takes the art and the other the rest, say so in the profile:
+
+```json
+"machines": {"pat-desktop": {"lanes": ["cards"]}, "pat-laptop": {"skip_lanes": ["cards"]}}
+```
+
+`next` then defers every item of a lane that is another computer's, with that reason. `lanes` lists all that this computer takes, `skip_lanes` what it leaves. The name is the claim's machine name (above), case ignored. A computer the list does not name gets every lane, and `doctor` says so. An owner's note and an answer that came in here stay here: no other ledger knows them. `claim <id>` still takes any lane. This works without `work.remote`.
+
 ## Make shared work visible
 
 A claim only protects work both computers know by the same key. Two discovery passes that word one idea differently get different `t-` keys. So:
