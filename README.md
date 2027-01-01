@@ -4,7 +4,7 @@
 
 Keeps an indie game moving the way a grinding solo dev would. It ranks work across lanes by value first, with a person's minutes as the discount. It does what needs no person, asks its questions where the project already talks (issues, pull request comments, discussions, the wiki) or, when there is no such place or the owner prefers it, on an askwright decision page, and moves to another lane instead of waiting. Every session ends with the same start command.
 
-Status: 0.1.0. Unit tests pass. No live pilot yet, so it has not yet moved a real game. Expect rough edges.
+Status: 0.33.0. It has run on real projects, with a person at the keyboard and overnight ([the log](ai-docs/log/index.md)). It has not finished a game.
 
 ## Install
 
@@ -23,7 +23,15 @@ Then say "grind on my game" in the game's folder. Details are in the [wiki](http
 
 - `skills/grindwright/SKILL.md`: the loop and its rules.
 - `skills/grindwright/scripts/grw.py`: ledger, selector, gates. `grw.py --help` lists the commands.
-- `skills/grindwright/scripts/grind_loop.py`: bounded unattended driver. Dry run by default.
+- `skills/grindwright/scripts/grind_loop.py`: bounded unattended driver. Dry run by default. `grind_crew.py` runs several at once.
+- `skills/grindwright/scripts/grind_report.py`, `grind_index.py`, `grind_decisions.py`: a page per run, a page of every run on the computer, and the owner's decisions in their own words.
+
+What it can do beside ranking a list, each with an example in the [wiki](https://github.com/m4bwav/grindwright/wiki):
+
+- Read issues, a todo file and a task list, and answer on GitHub: questions, green lights, acceptance tests, merged-PR lessons ([GitHub](https://github.com/m4bwav/grindwright/wiki/Working-with-GitHub)).
+- Keep a pull request a draft until it shows pictures of the finished change, when the change can be seen.
+- Look for work nobody listed: missing tests, outdated or vulnerable npm packages, deprecations.
+- Notice when an animation's source image changed, or an approved file is no longer the approved one.
 
 It does not promise a finished game. No game found in the survey shipped from truly unattended work, and whether a game is fun stays a person's call.
 
@@ -46,7 +54,9 @@ The setting is stored per project. `grind_loop.py --no-new-work` and `grind_crew
 When two people grind one project, each session keeps to its own items and branch. Work moves between them two ways:
 
 - **Stale takeover.** Once an item's owner has gone quiet (no commit on its branch, no claim renewal, for 12 hours by default; set `"takeover": {"stale_hours": N}` in `profile.json`), `grw.py next` offers it as `continue-stale` and `claim` takes it over, continuing on top of the owner's branch in a new worktree. A live owner is never taken over.
-- **Handoff on purpose.** `grw.py handoff <id> --to jennifer --left "..." --next "..."` pushes the work in progress, writes the note, releases the claim and marks the item for the addressee (or `anyone`). Run from a terminal while the owning session is away, it only releases and marks.
+- **Handoff on purpose.** `grw.py handoff <id> --to sam --left "..." --next "..."` pushes the work in progress, writes the note, releases the claim and marks the item for the addressee (or `anyone`). Run from a terminal while the owning session is away, it only releases and marks.
+
+Each computer can also keep to its own lanes: `machines.<name>.lanes` or `skip_lanes` in `profile.json` says who takes which, so the one without a graphics card is not offered the art.
 
 Details: [references/handoff.md](skills/grindwright/references/handoff.md).
 
